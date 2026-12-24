@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Blink</title>
+<meta name="description" content="Send messages, photos and files from a screen to a camera. No internet, Wi-Fi or Bluetooth.">
+<meta name="theme-color" content="#ffd21f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/192.png">
+<link rel="apple-touch-icon" href="icons/192.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body data-screen="home">
+
+<main id="home">
+  <h1 tabindex="-1" class="unseen">Blink</h1>
+  <button data-go="send" class="half yellow"><b>Send</b><span>Play a message, photo or file on this screen</span></button>
+  <button data-go="receive" class="half blue"><b>Receive</b><span>Watch the other screen with this camera</span></button>
+  <p id="offline" role="status">Saving for offline use…</p>
+</main>
+
+<main id="send" class="sheet" hidden>
+  <button data-go="home" class="back">Back</button>
+  <h2 tabindex="-1">Send</h2>
+  <form id="send-form">
+    <div id="message-row">
+      <label for="message">Message</label>
+      <textarea id="message" rows="5" dir="auto"></textarea>
+      <label class="button plain">Pick a photo or file instead<input id="file" type="file" class="unseen"></label>
+    </div>
+    <div id="file-row" hidden>
+      <p class="file"><strong id="file-name" dir="auto"></strong><span id="file-size"></span></p>
+      <label id="quality-row" class="check"><input id="original" type="checkbox"> Send at original quality</label>
+      <button type="button" id="remove" class="plain">Remove file</button>
+    </div>
+    <label for="speed">Speed</label>
+    <select id="speed">
+      <option value="steady">Steady, for older cameras</option>
+      <option value="balanced" selected>Balanced</option>
+      <option value="fast">Fast, for sharp cameras and big screens</option>
+    </select>
+    <label class="check"><input id="use-lock" type="checkbox"> Lock with a passphrase</label>
+    <div id="lock-row" hidden>
+      <label for="lock">Passphrase</label>
+      <input id="lock" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <p class="note">Tell the other person yourself. Without it, anyone who films this screen can read what you send.</p>
+    </div>
+    <p id="send-error" class="error" role="alert"></p>
+    <button id="start" class="main">Start sending</button>
+    <p id="estimate" class="note"></p>
+    <p class="note">The screen will flicker quickly. Avoid this if flashing patterns affect you.</p>
+  </form>
+</main>
+
+<main id="playing" hidden>
+  <h2 tabindex="-1" class="unseen">Sending</h2>
+  <canvas id="codes" role="img" aria-label="Moving codes for the other device's camera"></canvas>
+  <div class="strip">
+    <p id="play-status"></p>
+    <label class="unseen" for="live-speed">Speed</label>
+    <select id="live-speed"><option value="steady">Steady</option><option value="balanced">Balanced</option><option value="fast">Fast</option></select>
+    <button data-go="send">Stop</button>
+  </div>
+</main>
+
+<main id="receive" class="sheet" hidden>
+  <button data-go="home" class="back">Back</button>
+  <h2 tabindex="-1">Receive</h2>
+  <div id="finder">
+    <video id="video" playsinline muted></video>
+    <progress id="bar" max="1" value="0" aria-label="Received"></progress>
+    <p id="receive-status" class="big"></p>
+    <p id="receive-detail" class="note"></p>
+    <div id="camera-row" hidden><label for="camera">Camera</label><select id="camera"></select></div>
+  </div>
+  <div id="camera-error" hidden>
+    <p id="camera-message" role="alert"></p>
+    <button id="retry" class="main">Try again</button>
+  </div>
+</main>
+
+<main id="result" class="sheet" hidden>
+  <button data-go="home" class="back">Back</button>
+  <h2 id="result-title" tabindex="-1" role="status"></h2>
+  <form id="unlock-form" hidden>
+    <label for="unlock">Passphrase</label>
+    <input id="unlock" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <p id="unlock-error" class="error" role="alert"></p>
+    <button class="main">Unlock</button>
+  </form>
+  <p id="result-error" class="error"></p>
+  <p id="got-text" dir="auto"></p>
+  <img id="got-image" alt="Received photo">
+  <p id="got-file" dir="auto"></p>
+  <button id="copy" class="main">Copy message</button>
+  <a id="save" class="button main">Save file</a>
+  <button id="share" class="plain">Share</button>
+  <button data-go="send" class="plain">Send a reply</button>
+  <button data-go="receive" class="plain">Receive another</button>
+</main>
+</body>
+</html>
