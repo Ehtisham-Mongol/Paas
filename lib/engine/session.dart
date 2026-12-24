@@ -107,7 +107,7 @@ class _Outgoing {
   RunningHash? hash;
 
   /// Read ahead, in order, waiting to be sent.
-  final pieces = Queue<(int, Future<Uint8List>)>();
+  final pieces = Queue<(int, int, Future<Uint8List>)>();
 
   /// Where the next piece is read from.
   int offset = 0;
@@ -133,7 +133,7 @@ class _Incoming {
 /// the same id on the next session and continue where the receiver stopped.
 class PeerSession {
   PeerSession(
-    this.duplex, {
+    this._duplex, {
     required this.store,
     required this.freeSpace,
     required this.isComplete,
@@ -142,7 +142,7 @@ class PeerSession {
     this.pingEvery = const Duration(seconds: 5),
     Stream<Frame>? frames,
   }) {
-    unawaited(_read(frames ?? FrameChannel(duplex).rest()));
+    unawaited(_read(frames ?? FrameChannel(_duplex).rest()));
     unawaited(_write());
     _ping = Timer.periodic(pingEvery, (_) {
       if (DateTime.now().difference(_lastHeard) > pingEvery * 4) {
@@ -153,18 +153,22 @@ class PeerSession {
     });
   }
 
-  final Duplex duplex;
+  Duplex _duplex;
   final FileStore store;
   final Future<int> Function() freeSpace;
   final bool Function(String id) isComplete;
-  final int chunkSize;
+  int chunkSize;
 
   /// How many pieces of a file may be read, encrypted or sent at once.
-  final int inFlight;
+  int inFlight;
   final Duration pingEvery;
 
   final _events = StreamController<SessionEvent>();
   final _closed = Completer<void>();
+  late final _control = _SessionControl(this);
+  final _moved = Completer<Stream<Frame>>();
+  Duplex? _old;
+  Future<void>? _said;
   final _urgent = Queue<Frame>();
   final _out = <String, _Outgoing>{};
   final _in = <String, _Incoming>{};
@@ -176,6 +180,32 @@ class PeerSession {
 
   /// Kept back from a full disk so the phone stays usable.
   static const reserveBytes = 20 * 1024 * 1024;
+
+  /// Carries messages about the connection itself alongside the chat.
+  Control get control => _control;
+
+  /// Continues on another pipe that both phones have opened, without losing
+  /// or repeating anything: each side ends the old one with "moved", and
+  /// reads it to that point before turning to the new one.
+  Future<void> moveTo(
+    Duplex next,
+    Stream<Frame> frames, {
+    required int chunkSize,
+    required int inFlight,
+  }) async {
+    final old = _old = _duplex;
+    // What was said before the move, "Wi-Fi works" included, goes before it.
+    while (_urgent.isNotEmpty) {
+      old.send(encodeFrame(_urgent.removeFirst())).ignore();
+    }
+    final said = _said = old.send(encodeFrame(Frame({'t': 'moved'})));
+    _duplex = next;
+    this.chunkSize = chunkSize;
+    this.inFlight = inFlight;
+    _moved.complete(frames);
+    _wakeUp();
+    await said;
+  }
 
   Stream<SessionEvent> get events => _events.stream;
   Future<void> get done => _closed.future;
@@ -233,9 +263,11 @@ class PeerSession {
   Future<void> close() async {
     if (_closed.isCompleted) return;
     _closed.complete();
+    _control._end();
     _ping.cancel();
     _wakeUp();
-    await duplex.close();
+    await _old?.close();
+    await _duplex.close();
     for (final o in _out.values) {
       await o.close();
     }
@@ -264,7 +296,7 @@ class PeerSession {
     try {
       while (!isClosed) {
         if (_urgent.isNotEmpty) {
-          await duplex.send(encodeFrame(_urgent.removeFirst()));
+          await _duplex.send(encodeFrame(_urgent.removeFirst()));
           continue;
         }
         final next = _out.values
@@ -289,7 +321,7 @@ class PeerSession {
     while (!_isRead(o) && o.pieces.length + _sending < inFlight) {
       final left = o.source.length - o.offset;
       final count = left < chunkSize ? left : chunkSize;
-      o.pieces.add((o.offset, o.source.read(o.offset, count)..ignore()));
+      o.pieces.add((o.offset, count, o.source.read(o.offset, count)..ignore()));
       o.offset += count;
     }
   }
@@ -308,12 +340,11 @@ class PeerSession {
       );
       return;
     }
-    final (at, reading) = o.pieces.removeFirst();
-    final left = o.source.length - at;
+    final (at, count, reading) = o.pieces.removeFirst();
     final Uint8List data;
     try {
       data = await reading;
-      if (data.length != (left < chunkSize ? left : chunkSize)) {
+      if (data.length != count) {
         throw const FileSystemException('The file is shorter');
       }
     } catch (_) {
@@ -323,7 +354,7 @@ class PeerSession {
     _sending++;
     // Not awaited, so the next piece is read and encrypted meanwhile.
     unawaited(
-      duplex
+      _duplex
           .send(encodeFrame(Frame({'t': 'data', 'id': o.id, 'at': at}, data)))
           .then((_) {
             _sending--;
@@ -342,11 +373,12 @@ class PeerSession {
 
   Future<void> _read(Stream<Frame> frames) async {
     try {
-      await for (final f in frames) {
-        _lastHeard = DateTime.now();
-        await _handle(f);
-        // Writing to a slow disk must not look like a silent peer.
-        _lastHeard = DateTime.now();
+      if (await _readUntilMoved(frames)) {
+        final next = await _moved.future.timeout(const Duration(seconds: 10));
+        // The other phone may still be reading the end of the old pipe.
+        await _said;
+        Timer(const Duration(seconds: 3), () => _old?.close());
+        await _readUntilMoved(next);
       }
     } catch (_) {
       // A broken or misbehaving connection ends the session.
@@ -357,9 +389,23 @@ class PeerSession {
     }
   }
 
+  Future<bool> _readUntilMoved(Stream<Frame> frames) async {
+    final it = StreamIterator(frames);
+    while (await it.moveNext()) {
+      final f = it.current;
+      _lastHeard = DateTime.now();
+      if (f.type == 'moved') return true;
+      await _handle(f);
+      // Writing to a slow disk must not look like a silent peer.
+      _lastHeard = DateTime.now();
+    }
+    return false;
+  }
+
   Future<void> _handle(Frame f) async {
     final h = f.header;
     if (f.type == 'ping') return;
+    if (f.type == 'wifi' || f.type == 'wifi_result') return _control._add(f);
     if (f.type == 'bye') {
       _peerLeft = true;
       return close();
@@ -472,5 +518,42 @@ class PeerSession {
     _in[id] = _Incoming(name, size, have);
     _emit(FileProgress(id, have));
     _post({'t': 'accept', 'id': id, 'offset': have});
+  }
+}
+
+class _SessionControl implements Control {
+  _SessionControl(this._session);
+  final PeerSession _session;
+  final _waiting = Queue<Frame>();
+  Completer<void>? _more;
+
+  void _add(Frame f) {
+    // Nobody needs more; a flood must not fill the memory.
+    if (_waiting.length < 8) _waiting.add(f);
+    _end();
+  }
+
+  void _end() {
+    _more?.complete();
+    _more = null;
+  }
+
+  @override
+  Future<void> send(Frame f) async {
+    if (_session.isClosed) throw const SocketException('Connection closed');
+    _session._post(f.header);
+  }
+
+  @override
+  Future<Frame> next(String type, [String? orType]) async {
+    while (_waiting.isEmpty) {
+      if (_session.isClosed) throw const SocketException('Connection closed');
+      await (_more ??= Completer()).future;
+    }
+    final f = _waiting.removeFirst();
+    if (f.type != type && f.type != orType) {
+      throw FormatException('Expected $type, got ${f.type}');
+    }
+    return f;
   }
 }

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app_controller.dart';
 import '../link/bridge.dart';
@@ -31,9 +31,8 @@ class _SendScreenState extends State<SendScreen> {
       app.addShared(await app.bridge.pickFiles(images: images));
     } on Object catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(errorText(e))));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(errorText(e))));
     }
   }
 
@@ -203,9 +202,8 @@ class _Pick extends StatelessWidget {
                 const SizedBox(height: 14),
                 Text(
                   label,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: scheme.onPrimaryContainer,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(color: scheme.onPrimaryContainer),
                 ),
               ],
             ),

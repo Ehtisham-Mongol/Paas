@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Peacock for the app itself, marigold only for things that are moving.
 class Palette {
@@ -10,8 +10,7 @@ class Palette {
 }
 
 /// Colour that fills a file card as it transfers.
-Color progressFill(BuildContext c) =>
-    Theme.of(c).brightness == Brightness.dark
+Color progressFill(BuildContext c) => Theme.of(c).brightness == Brightness.dark
     ? Palette.marigoldDeep
     : Palette.marigold.withValues(alpha: .45);
 

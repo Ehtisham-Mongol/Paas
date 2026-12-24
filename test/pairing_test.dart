@@ -63,11 +63,16 @@ void main() {
       );
     });
 
-    Future<List<Connected>> upgrade(FakeWifi host, FakeWifi joiner) async {
+    Future<List<Connected>> upgrade(
+      FakeWifi host,
+      FakeWifi joiner, {
+      bool liveA = false,
+      bool liveB = false,
+    }) async {
       final r = await run();
       return Future.wait([
-        upgradeToWifi(r[0], initiator: true, wifi: joiner),
-        upgradeToWifi(r[1], initiator: false, wifi: host),
+        openLink(r[0], initiator: true, wifi: joiner, live: liveA),
+        openLink(r[1], initiator: false, wifi: host, live: liveB),
       ]);
     }
 
@@ -137,7 +142,7 @@ void main() {
     test('an older version of the app keeps working on Bluetooth', () async {
       final r = await run();
       final other = r[1].channel;
-      final mine = upgradeToWifi(r[0], initiator: true, wifi: FakeWifi());
+      final mine = openLink(r[0], initiator: true, wifi: FakeWifi());
       await other.next('caps');
       await other.send(
         Frame({
@@ -154,14 +159,14 @@ void main() {
       expect((await mine).slow, SlowReason.oldVersion);
 
       final q = await run();
-      final theirs = upgradeToWifi(q[1], initiator: false, wifi: FakeWifi());
+      final theirs = openLink(q[1], initiator: false, wifi: FakeWifi());
       await q[0].channel.send(Frame({'t': 'caps', 'ghz5': true}));
       expect((await q[0].channel.next('wifi')).header['ssid'], isNull);
       expect((await theirs).slow, SlowReason.oldVersion);
     });
     test('a stranger on the Wi-Fi link is turned away', () async {
       final r = await run();
-      final host = upgradeToWifi(r[1], initiator: false, wifi: FakeWifi());
+      final host = openLink(r[1], initiator: false, wifi: FakeWifi());
       final ch = r[0].channel;
       await ch.send(Frame({'t': 'caps', 'v': 2, 'on': true, 'ghz5': true}));
       final port = (await ch.next('wifi')).header['port'] as int;
@@ -175,6 +180,124 @@ void main() {
       await expectLater(stranger.input, emitsDone);
       await ch.send(Frame({'t': 'wifi_result', 'ok': false}));
       expect((await host).fast, isFalse);
+    });
+
+    test('new and 1.2.0 phones still reach Wi-Fi, both ways round', () async {
+      for (final newer in [true, false]) {
+        final c = await upgrade(
+          FakeWifi(),
+          FakeWifi(),
+          liveA: newer,
+          liveB: !newer,
+        );
+        expect(c.map((x) => x.fast), [true, true]);
+        await chatWorks(c);
+      }
+    });
+
+    /// Two chats on a slow pipe that are about to move to Wi-Fi.
+    Future<(Side, Side, Future<List<SlowReason?>> Function())> live(
+      FakeWifi host,
+      FakeWifi joiner,
+    ) async {
+      final c = await upgrade(host, joiner, liveA: true, liveB: true);
+      expect(c.map((x) => x.slow), everyElement(SlowReason.settingUp));
+      Side side(Connected x, String dir) => Side(
+        PeerSession(
+          x.duplex,
+          frames: x.frames,
+          store: FileStore(Directory(dir)),
+          freeSpace: () async => 1 << 40,
+          isComplete: (_) => false,
+          chunkSize: 4096,
+          inFlight: 1,
+        ),
+      );
+      final a = side(c[0], '${tmp.path}/a'), b = side(c[1], inbox.path);
+      addTearDown(() async {
+        await a.session.close();
+        await b.session.close();
+      });
+      return (
+        a,
+        b,
+        () => Future.wait([
+          moveToWifi(
+            a.session,
+            c[0].caps!,
+            initiator: true,
+            wifi: joiner,
+            aead: QuickAead(),
+          ),
+          moveToWifi(
+            b.session,
+            c[1].caps!,
+            initiator: false,
+            wifi: host,
+            aead: QuickAead(),
+          ),
+        ]),
+      );
+    }
+
+    test('a text arrives before Wi-Fi is up', () async {
+      final slow = FakeWifi(joinTakes: const Duration(seconds: 2));
+      final (a, b, move) = await live(FakeWifi(), slow);
+      final moving = move();
+      final sw = Stopwatch()..start();
+      a.session.sendText(id1, 'early');
+      await b.wait<TextReceived>();
+      expect(sw.elapsedMilliseconds, lessThan(500));
+      expect(await moving, [null, null]);
+      b.session.sendText(id2, 'later');
+      await a.wait<TextReceived>();
+    });
+
+    test('a file moves to Wi-Fi halfway with the right hash', () async {
+      final f = makeFile('m.bin', 30 << 20);
+      final joiner = FakeWifi(joinTakes: const Duration(milliseconds: 300));
+      final (a, b, move) = await live(FakeWifi(), joiner);
+      a.session.sendFile(id1, FileSource(f), name: 'm.bin');
+      await b.wait<FileProgress>((e) => e.bytes > 0);
+      expect(await move(), [null, null]);
+      expect(b.log.whereType<FileDone>(), isEmpty);
+      final done = await b.wait<FileDone>();
+      expect(await dartHashFile(done.file!), await dartHashFile(f));
+    });
+
+    test('texts sent across the move arrive once each, in order', () async {
+      final (a, b, move) = await live(FakeWifi(), FakeWifi());
+      final moving = move();
+      for (var n = 0; n < 100; n++) {
+        a.session.sendText('aaaaaaaa-$n', '$n');
+        b.session.sendText('bbbbbbbb-$n', '$n');
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      expect(await moving, [null, null]);
+      for (final s in [a, b]) {
+        await s.wait<TextReceived>((e) => e.text == '99');
+        await s.wait<TextDelivered>((e) => e.id.endsWith('-99'));
+        expect(s.log.whereType<TextReceived>().map((e) => e.text), [
+          for (var n = 0; n < 100; n++) '$n',
+        ]);
+      }
+    });
+
+    test('a failed join leaves the Bluetooth chat running', () async {
+      final (a, b, move) = await live(FakeWifi(), FakeWifi(works: false));
+      expect(await move(), [SlowReason.failed, SlowReason.failed]);
+      a.session.sendText(id1, 'still here');
+      await b.wait<TextReceived>();
+    });
+
+    test('a chat that ends meanwhile does not touch Wi-Fi again', () async {
+      final joiner = FakeWifi(joinTakes: const Duration(milliseconds: 300));
+      final (a, _, move) = await live(FakeWifi(), joiner);
+      final moving = move();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await a.session.close();
+      expect(await moving, [SlowReason.failed, SlowReason.failed]);
+      expect(joiner.left, isFalse);
     });
   });
 }

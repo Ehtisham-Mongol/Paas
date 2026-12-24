@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app_controller.dart';
 import '../data/history.dart';
@@ -13,9 +13,9 @@ class HomeScreen extends StatelessWidget {
   const HomeScreen(this.app, {super.key});
   final AppController app;
 
-  void _chat(BuildContext context, String peer) => Navigator.of(context).push(
-    MaterialPageRoute<void>(builder: (_) => ChatScreen(app, peer)),
-  );
+  void _chat(BuildContext context, String peer) =>
+      Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => ChatScreen(app, peer)));
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -77,11 +77,13 @@ class HomeScreen extends StatelessWidget {
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                         ),
-                        tileColor: Theme.of(
-                          context,
-                        ).colorScheme.primaryContainer,
+                        tileColor: Theme.of(context)
+                            .colorScheme
+                            .primaryContainer,
                         leading: const Icon(Icons.link),
-                        title: Text('Connected to ${app.peerName(app.peerId!)}'),
+                        title: Text(
+                          'Connected to ${app.peerName(app.peerId!)}',
+                        ),
                         subtitle: const Text('Tap to open the chat'),
                         onTap: () => _chat(context, app.peerId!),
                       ),
@@ -220,7 +222,11 @@ class _ChoicePanelState extends State<_ChoicePanel> {
                             color: widget.ink,
                             shape: BoxShape.circle,
                           ),
-                          child: Icon(widget.icon, color: widget.color, size: 32),
+                          child: Icon(
+                            widget.icon,
+                            color: widget.color,
+                            size: 32,
+                          ),
                         ),
                       ],
                     ),

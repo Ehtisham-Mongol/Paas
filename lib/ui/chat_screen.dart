@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app_controller.dart';
 import '../data/history.dart';
@@ -41,7 +41,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
-    if (_recording) unawaited(bridge.call<String>('voiceStop', {'keep': false}));
+    if (_recording)
+      unawaited(bridge.call<String>('voiceStop', {'keep': false}));
     if (_playing != null) unawaited(bridge.call<void>('voiceStopPlaying'));
     scheduleMicrotask(() => app.stopFinding(this));
     _text.dispose();
@@ -117,6 +118,10 @@ class _ChatScreenState extends State<ChatScreen> {
     return switch (app.link) {
       LinkState.connecting => ('Connecting', Icons.sync),
       LinkState.reconnecting => ('Reconnecting', Icons.sync),
+      _ when app.slow == SlowReason.settingUp => (
+        'Connected, starting Wi-Fi',
+        Icons.wifi_find,
+      ),
       _ when app.fast => ('Fast, direct Wi-Fi', Icons.wifi),
       _ => ('Slow, Bluetooth only', Icons.bluetooth),
     };
@@ -128,7 +133,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final (String, String?, VoidCallback?)? say = switch (live
         ? app.slow
         : null) {
-      null => null,
+      null || SlowReason.settingUp => null,
       SlowReason.wifiOffHere => (
         'Wi-Fi is off, so files are slow. Turn it on for full speed. No internet is used.',
         'Turn on',
@@ -242,16 +247,16 @@ class _ChatScreenState extends State<ChatScreen> {
                             animate: i.time.isAfter(_opened),
                             fromRight: i.mine,
                             child: ChatItemView(
-                            i,
-                            ItemActions(
-                              open: _open,
-                              togglePause: app.togglePause,
-                              cancel: app.cancel,
-                              retry: app.retry,
-                              thumbnail: (s) =>
-                                  bridge.call('thumbnail', {'source': s}),
-                            ),
-                            playing: _playing == i.id,
+                              i,
+                              ItemActions(
+                                open: _open,
+                                togglePause: app.togglePause,
+                                cancel: app.cancel,
+                                retry: app.retry,
+                                thumbnail: (s) =>
+                                    bridge.call('thumbnail', {'source': s}),
+                              ),
+                              playing: _playing == i.id,
                             ),
                           );
                         },

@@ -277,7 +277,7 @@ class AppController extends ChangeNotifier {
       history.changed();
       peerId = paired.peerId;
       notifyListeners();
-      final c = await upgradeToWifi(
+      final c = await openLink(
         paired,
         initiator: initiator,
         wifi: bridge,
@@ -309,6 +309,7 @@ class AppController extends ChangeNotifier {
       },
       // Small pieces keep chat quick on slow Bluetooth.
       chunkSize: c.fast ? 512 * 1024 : 4 * 1024,
+      inFlight: c.fast ? 4 : 1,
     );
     _startedLink = initiator;
     slow = c.slow;
@@ -323,7 +324,29 @@ class AppController extends ChangeNotifier {
     for (final item in history.chat(peer)) {
       if (item.mine && item.isOpen) unawaited(_dispatch(session, item));
     }
+    if (c.caps case final caps?) {
+      unawaited(_moveToWifi(session, caps, initiator));
+    }
     // It may have been switched on while the phones were connecting.
+    _wifiCameOn();
+    notifyListeners();
+  }
+
+  /// The chat already runs over Bluetooth meanwhile.
+  Future<void> _moveToWifi(
+    PeerSession session,
+    Map<String, dynamic> caps,
+    bool initiator,
+  ) async {
+    final why = await moveToWifi(
+      session,
+      caps,
+      initiator: initiator,
+      wifi: bridge,
+      aead: bridge,
+    );
+    if (_session != session) return;
+    slow = why;
     _wifiCameOn();
     notifyListeners();
   }
@@ -337,12 +360,7 @@ class AppController extends ChangeNotifier {
         return;
       }
       item.size = source.length;
-      session.sendFile(
-        item.id,
-        source,
-        name: item.text,
-        kind: item.kind.name,
-      );
+      session.sendFile(item.id, source, name: item.text, kind: item.kind.name);
       if (item.state == ItemState.paused) session.setPaused(item.id, true);
     } on Object catch (_) {
       item
@@ -474,7 +492,8 @@ class AppController extends ChangeNotifier {
     // Whoever connected first tries again; the other phone stays visible.
     link = LinkState.reconnecting;
     notifyListeners();
-    await bridge.leave().catchError((_) {});
+    // Joining Wi-Fi may still be under way and cannot be interrupted.
+    await bridge.leave().timeout(const Duration(seconds: 3)).catchError((_) {});
     final attempt = _attempt, id = peerId!;
     final giveUp = DateTime.now().add(const Duration(minutes: 3));
     while (attempt == _attempt && DateTime.now().isBefore(giveUp)) {
@@ -505,7 +524,10 @@ class AppController extends ChangeNotifier {
       }
       await Future<void>.delayed(const Duration(seconds: 2));
     }
-    if (attempt == _attempt) _toIdle('Connection lost. Connect again and the transfer will continue where it stopped.');
+    if (attempt == _attempt)
+      _toIdle(
+        'Connection lost. Connect again and the transfer will continue where it stopped.',
+      );
   }
 
   Future<void> disconnect() async {

@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../data/history.dart';
 import 'theme.dart';
@@ -18,7 +18,12 @@ class ItemActions {
 }
 
 class ChatItemView extends StatelessWidget {
-  const ChatItemView(this.item, this.actions, {this.playing = false, super.key});
+  const ChatItemView(
+    this.item,
+    this.actions, {
+    this.playing = false,
+    super.key,
+  });
   final ChatItem item;
   final ItemActions actions;
   final bool playing;
@@ -51,10 +56,7 @@ class ChatItemView extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        SelectableText(item.text),
-        _stamp(context),
-      ],
+      children: [SelectableText(item.text), _stamp(context)],
     ),
   );
 
@@ -67,9 +69,7 @@ class ChatItemView extends StatelessWidget {
         Icon(
           item.state == ItemState.done ? Icons.done_all : Icons.schedule,
           size: 14,
-          semanticLabel: item.state == ItemState.done
-              ? 'Delivered'
-              : 'Waiting',
+          semanticLabel: item.state == ItemState.done ? 'Delivered' : 'Waiting',
         ),
       ],
     ],
@@ -78,7 +78,10 @@ class ChatItemView extends StatelessWidget {
   String get _status {
     final progress = '${sizeText(item.bytes)} / ${sizeText(item.size)}';
     return switch (item.state) {
-      ItemState.waiting => item.bytes > 0 ? '$progress, waiting' : '${sizeText(item.size)}, waiting',
+      ItemState.waiting =>
+        item.bytes > 0
+            ? '$progress, waiting'
+            : '${sizeText(item.size)}, waiting',
       ItemState.paused => '$progress, paused',
       ItemState.done => sizeText(item.size),
       ItemState.failed => item.error ?? 'Not sent',
@@ -102,8 +105,7 @@ class ChatItemView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (picture)
-            _Thumbnail(item.source!, actions.thumbnail, item.kind),
+          if (picture) _Thumbnail(item.source!, actions.thumbnail, item.kind),
           Stack(
             children: [
               // The card itself fills up, so progress reads from a distance.

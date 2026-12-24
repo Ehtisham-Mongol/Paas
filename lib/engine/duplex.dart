@@ -37,8 +37,16 @@ class SocketDuplex implements Duplex {
   Future<void> close() async => socket.destroy();
 }
 
+/// Set-up messages between two phones, in either phase of a connection.
+abstract class Control {
+  Future<void> send(Frame f);
+
+  /// The next message, which must be of one of these [types].
+  Future<Frame> next(String type, [String? orType]);
+}
+
 /// Reads frames one at a time, so a handshake can hand the rest onwards.
-class FrameChannel {
+class FrameChannel implements Control {
   FrameChannel(this.duplex) : _it = StreamIterator(_decode(duplex.input));
   final Duplex duplex;
   final StreamIterator<Frame> _it;
@@ -50,12 +58,14 @@ class FrameChannel {
     }
   }
 
+  @override
   Future<void> send(Frame f) => duplex.send(encodeFrame(f));
 
-  Future<Frame> next(String type) async {
+  @override
+  Future<Frame> next(String type, [String? orType]) async {
     if (!await _it.moveNext()) throw const SocketException('Connection closed');
     final f = _it.current;
-    if (f.type != type) {
+    if (f.type != type && f.type != orType) {
       throw FormatException('Expected $type, got ${f.type}');
     }
     return f;

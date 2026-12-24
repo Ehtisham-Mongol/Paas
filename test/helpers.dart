@@ -82,7 +82,13 @@ class CountingSource extends FileSource {
 }
 
 class FakeWifi implements WifiLink {
-  FakeWifi({this.works = true, this.canHost = true, this.on = true});
+  FakeWifi({
+    this.works = true,
+    this.canHost = true,
+    this.on = true,
+    this.joinTakes = Duration.zero,
+  });
+  final Duration joinTakes;
   final bool works, canHost, on;
   bool hosted = false;
   @override
@@ -100,6 +106,7 @@ class FakeWifi implements WifiLink {
   @override
   Future<void> join(WifiCredentials c) async {
     expect(c.frequency, 5745);
+    await Future<void>.delayed(joinTakes);
     if (!works) throw const SocketException('declined');
   }
 

@@ -45,8 +45,9 @@ class DartRunningHash implements RunningHash {
         }
         file ??= await File(_path).open();
         final data = await file.read(min(1 << 18, _available - at));
-        if (data.isEmpty)
+        if (data.isEmpty) {
           throw const FileSystemException('The file is shorter');
+        }
         sink.add(data);
         at += data.length;
       }

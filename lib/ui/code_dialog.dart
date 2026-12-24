@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app_controller.dart';
 import 'motion.dart';
@@ -40,7 +40,8 @@ class CodeOverlay extends StatelessWidget {
                           child: FittedBox(
                             child: Row(
                               children: [
-                                for (final (n, d) in request.code.characters.indexed)
+                                for (final (n, d)
+                                    in request.code.characters.indexed)
                                   Padding(
                                     padding: EdgeInsets.only(
                                       right: n == 2 ? 28 : 6,

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app_controller.dart';
 import 'chat_screen.dart';
@@ -188,29 +188,31 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   }
 
   Widget _message(BuildContext context) {
-    Widget say(String title, String detail, [String? action, VoidCallback? go]) =>
-        SizedBox(
-          key: ValueKey(title),
-          width: double.infinity,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  color: _ink,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(detail),
-              if (action != null) ...[
-                const SizedBox(height: 14),
-                FilledButton(onPressed: go, child: Text(action)),
-              ],
-            ],
+    Widget say(
+      String title,
+      String detail, [
+      String? action,
+      VoidCallback? go,
+    ]) => SizedBox(
+      key: ValueKey(title),
+      width: double.infinity,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: Theme.of(context).textTheme.headlineSmall
+                ?.copyWith(color: _ink, fontWeight: FontWeight.w700),
           ),
-        );
+          const SizedBox(height: 6),
+          Text(detail),
+          if (action != null) ...[
+            const SizedBox(height: 14),
+            FilledButton(onPressed: go, child: Text(action)),
+          ],
+        ],
+      ),
+    );
     void fix() => app.refresh(ask: true);
     if (!app.permitted) {
       return say(
