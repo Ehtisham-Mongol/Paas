@@ -12,9 +12,75 @@ class ItemActions {
     required this.cancel,
     required this.retry,
     required this.thumbnail,
+    this.menu,
+    this.jump,
   });
   final void Function(ChatItem) open, togglePause, cancel, retry;
   final Future<Uint8List?> Function(String source) thumbnail;
+
+  /// Opens the actions of a message that was pressed there.
+  final void Function(ChatItem, Offset)? menu;
+
+  /// Goes to the message with this id.
+  final void Function(String id)? jump;
+}
+
+/// Waiting, sent, delivered or seen.
+class Ticks extends StatelessWidget {
+  const Ticks(this.item, {required this.color, required this.seen, super.key});
+  final ChatItem item;
+  final Color color, seen;
+  @override
+  Widget build(BuildContext context) {
+    final done = item.state == ItemState.done;
+    final (icon, label) = switch (item) {
+      _ when done && item.seen => (Icons.done_all, 'Seen'),
+      _ when done => (Icons.done_all, 'Delivered'),
+      ChatItem(state: ItemState.failed) => (Icons.error_outline, 'Not sent'),
+      ChatItem(state: ItemState.cancelled) => (Icons.block, 'Cancelled'),
+      ChatItem(sent: true) => (Icons.done, 'Sent'),
+      _ => (Icons.schedule, 'Waiting'),
+    };
+    return Icon(
+      icon,
+      size: 16,
+      color: done && item.seen ? seen : color,
+      semanticLabel: label,
+    );
+  }
+}
+
+class TransferBar extends StatelessWidget {
+  const TransferBar(
+    this.fraction, {
+    required this.color,
+    required this.track,
+    super.key,
+  });
+  final double fraction;
+  final Color color, track;
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(3),
+    child: SizedBox(
+      height: 6,
+      child: Stack(
+        children: [
+          Positioned.fill(child: ColoredBox(color: track)),
+          TweenAnimationBuilder<double>(
+            tween: Tween(end: fraction.clamp(0.0, 1.0)),
+            duration: const Duration(milliseconds: 350),
+            curve: Curves.easeOut,
+            builder: (context, v, _) => FractionallySizedBox(
+              widthFactor: v,
+              heightFactor: 1,
+              child: ColoredBox(color: color),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class ChatItemView extends StatelessWidget {
@@ -22,61 +88,107 @@ class ChatItemView extends StatelessWidget {
     this.item,
     this.actions, {
     this.playing = false,
+    this.marked = false,
+    this.quoteFrom,
     super.key,
   });
   final ChatItem item;
   final ItemActions actions;
   final bool playing;
 
+  /// Shown for a moment after a jump to it.
+  final bool marked;
+
+  /// Whose message is quoted.
+  final String? quoteFrom;
+
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final c = PaasColors.of(context);
     final width = MediaQuery.sizeOf(context).width * .8;
+    final ink = item.mine ? c.onMe : c.onThem;
+    final menu = actions.menu;
     return Align(
       alignment: item.mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 3, horizontal: 12),
-        constraints: BoxConstraints(maxWidth: width > 460 ? 460 : width),
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: item.mine
-              ? scheme.primaryContainer
-              : scheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(14).copyWith(
-            bottomRight: item.mine ? const Radius.circular(3) : null,
-            bottomLeft: item.mine ? null : const Radius.circular(3),
+      child: Semantics(
+        onLongPressHint: menu == null ? null : 'Message actions',
+        child: GestureDetector(
+          onLongPressStart: menu == null
+              ? null
+              : (d) => menu(item, d.globalPosition),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 250),
+            margin: const EdgeInsets.symmetric(vertical: 3, horizontal: 12),
+            constraints: BoxConstraints(maxWidth: width > 460 ? 460 : width),
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: item.mine ? c.me : c.them,
+              borderRadius: BorderRadius.circular(18).copyWith(
+                bottomRight: item.mine ? const Radius.circular(5) : null,
+                bottomLeft: item.mine ? null : const Radius.circular(5),
+              ),
+            ),
+            foregroundDecoration: BoxDecoration(
+              border: Border.all(
+                color: marked ? PaasColors.lemon : Colors.transparent,
+                width: 3,
+              ),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: IconTheme.merge(
+                data: IconThemeData(color: ink),
+                child: DefaultTextStyle.merge(
+                  style: TextStyle(color: ink),
+                  child: item.isFile ? _file(context, ink) : _text(ink),
+                ),
+              ),
+            ),
           ),
         ),
-        child: item.isFile ? _file(context) : _text(context),
       ),
     );
   }
 
-  Widget _text(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [SelectableText(item.text), _stamp(context)],
+  Widget _text(Color ink) => Padding(
+    padding: const EdgeInsets.fromLTRB(13, 9, 13, 7),
+    child: IntrinsicWidth(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (item.quote case final q?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: InkWell(
+                onTap: () => actions.jump?.call(item.replyTo!),
+                child: Quote(
+                  from: quoteFrom,
+                  text: q,
+                  line: item.mine ? PaasColors.lemon : PaasColors.blue,
+                ),
+              ),
+            ),
+          Text(item.text),
+          Align(alignment: Alignment.centerRight, child: _stamp(ink)),
+        ],
+      ),
     ),
   );
 
-  Widget _stamp(BuildContext context) => Row(
+  Widget _stamp(Color ink) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Text(clockText(item.time), style: Theme.of(context).textTheme.labelSmall),
+      Text(clockText(item.time), style: TextStyle(fontSize: 11, color: ink)),
       if (item.mine) ...[
         const SizedBox(width: 4),
-        Icon(
-          item.state == ItemState.done ? Icons.done_all : Icons.schedule,
-          size: 14,
-          semanticLabel: item.state == ItemState.done ? 'Delivered' : 'Waiting',
-        ),
+        Ticks(item, color: ink, seen: PaasColors.lemon),
       ],
     ],
   );
 
   String get _status {
-    final progress = '${sizeText(item.bytes)} / ${sizeText(item.size)}';
+    final progress = '${sizeText(item.bytes)} of ${sizeText(item.size)}';
     return switch (item.state) {
       ItemState.waiting =>
         item.bytes > 0
@@ -93,9 +205,10 @@ class ChatItemView extends StatelessWidget {
     };
   }
 
-  Widget _file(BuildContext context) {
-    final fraction = item.size == 0 ? 0.0 : item.bytes / item.size;
+  Widget _file(BuildContext context, Color ink) {
+    final c = PaasColors.of(context);
     final done = item.state == ItemState.done;
+    final failed = item.state == ItemState.failed;
     final canOpen = item.source != null && (done || item.mine);
     final picture =
         (item.kind == ItemKind.image || item.kind == ItemKind.video) && canOpen;
@@ -106,96 +219,120 @@ class ChatItemView extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (picture) _Thumbnail(item.source!, actions.thumbnail, item.kind),
-          Stack(
-            children: [
-              // The card itself fills up, so progress reads from a distance.
-              if (item.isOpen)
-                Positioned.fill(
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(end: fraction.clamp(0.0, 1.0)),
-                    duration: const Duration(milliseconds: 350),
-                    curve: Curves.easeOut,
-                    builder: (context, v, _) => FractionallySizedBox(
-                      alignment: Alignment.centerLeft,
-                      widthFactor: v,
-                      child: ColoredBox(color: progressFill(context)),
-                    ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(13, 8, 4, 8),
+            child: Row(
+              children: [
+                Icon(switch (item.kind) {
+                  ItemKind.voice => playing ? Icons.stop : Icons.play_arrow,
+                  ItemKind.image => Icons.image_outlined,
+                  ItemKind.video => Icons.movie_outlined,
+                  _ => Icons.insert_drive_file_outlined,
+                }),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.kind == ItemKind.voice
+                            ? 'Voice message'
+                            : item.text,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (item.isOpen && item.size > 0) ...[
+                        const SizedBox(height: 7),
+                        TransferBar(
+                          item.bytes / item.size,
+                          color: item.mine ? PaasColors.lemon : c.onThem,
+                          track: item.mine ? c.meTrack : c.themTrack,
+                        ),
+                        const SizedBox(height: 5),
+                      ],
+                      Text(
+                        _status,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: ink,
+                          fontWeight: failed ? FontWeight.w600 : null,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-                child: Row(
-                  children: [
-                    Icon(switch (item.kind) {
-                      ItemKind.voice => playing ? Icons.stop : Icons.play_arrow,
-                      ItemKind.image => Icons.image_outlined,
-                      ItemKind.video => Icons.movie_outlined,
-                      _ => Icons.insert_drive_file_outlined,
-                    }),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.kind == ItemKind.voice
-                                ? 'Voice message'
-                                : item.text,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            _status,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  color: item.state == ItemState.failed
-                                      ? Theme.of(context).colorScheme.error
-                                      : null,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                          ),
-                        ],
-                      ),
+                if (item.isOpen) ...[
+                  IconButton(
+                    color: ink,
+                    tooltip: item.state == ItemState.paused
+                        ? 'Resume'
+                        : 'Pause',
+                    icon: Icon(
+                      item.state == ItemState.paused
+                          ? Icons.play_arrow
+                          : Icons.pause,
                     ),
-                    if (item.isOpen) ...[
-                      IconButton(
-                        tooltip: item.state == ItemState.paused
-                            ? 'Resume'
-                            : 'Pause',
-                        icon: Icon(
-                          item.state == ItemState.paused
-                              ? Icons.play_arrow
-                              : Icons.pause,
-                        ),
-                        onPressed: () => actions.togglePause(item),
-                      ),
-                      IconButton(
-                        tooltip: 'Cancel',
-                        icon: const Icon(Icons.close),
-                        onPressed: () => actions.cancel(item),
-                      ),
-                    ] else if (item.mine && !done)
-                      IconButton(
-                        tooltip: 'Send again',
-                        icon: const Icon(Icons.refresh),
-                        onPressed: () => actions.retry(item),
-                      )
-                    else
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: _stamp(context),
-                      ),
-                  ],
-                ),
-              ),
-            ],
+                    onPressed: () => actions.togglePause(item),
+                  ),
+                  IconButton(
+                    color: ink,
+                    tooltip: 'Cancel',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => actions.cancel(item),
+                  ),
+                ] else if (item.mine && !done)
+                  IconButton(
+                    color: ink,
+                    tooltip: 'Send again',
+                    icon: const Icon(Icons.refresh),
+                    onPressed: () => actions.retry(item),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6, right: 9),
+                    child: _stamp(ink),
+                  ),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
+}
+
+/// The start of an answered message, beside a coloured line.
+class Quote extends StatelessWidget {
+  const Quote({required this.text, required this.line, this.from, super.key});
+  final String text;
+  final String? from;
+  final Color line;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.only(left: 9),
+    decoration: BoxDecoration(
+      border: Border(left: BorderSide(color: line, width: 3)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (from != null)
+          Text(
+            from!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
+        Text(
+          text,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 12.5),
+        ),
+      ],
+    ),
+  );
 }
 
 class _Thumbnail extends StatefulWidget {

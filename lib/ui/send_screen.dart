@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_controller.dart';
 import '../link/bridge.dart';
 import 'chat_screen.dart';
-import 'discover_screen.dart';
+import 'find_screen.dart';
 import 'motion.dart';
 import 'theme.dart';
 
@@ -17,7 +17,6 @@ class SendScreen extends StatefulWidget {
 
 class _SendScreenState extends State<SendScreen> {
   late final _text = TextEditingController(text: widget.app.sharedText);
-  final _next = GlobalKey();
   AppController get app => widget.app;
 
   @override
@@ -46,13 +45,8 @@ class _SendScreenState extends State<SendScreen> {
       );
       return;
     }
-    final box = _next.currentContext!.findRenderObject()! as RenderBox;
-    Navigator.of(context).push(
-      RevealRoute<void>(
-        box.localToGlobal(box.size.center(Offset.zero)),
-        (_) => DiscoverScreen(app, sending: true),
-      ),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => FindScreen(app)));
   }
 
   @override
@@ -100,13 +94,8 @@ class _SendScreenState extends State<SendScreen> {
                         minLines: 2,
                         maxLines: 6,
                         textCapitalization: TextCapitalization.sentences,
-                        decoration: InputDecoration(
+                        decoration: const InputDecoration(
                           hintText: 'Write a message',
-                          filled: true,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: BorderSide.none,
-                          ),
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -152,7 +141,6 @@ class _SendScreenState extends State<SendScreen> {
                           ),
                         ),
                       FilledButton(
-                        key: _next,
                         style: FilledButton.styleFrom(
                           minimumSize: const Size.fromHeight(56),
                           textStyle: Theme.of(context).textTheme.titleMedium,
@@ -184,9 +172,9 @@ class _Pick extends StatelessWidget {
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final c = PaasColors.of(context);
     return Material(
-      color: scheme.primaryContainer,
+      color: c.them,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -198,12 +186,12 @@ class _Pick extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(icon, size: 32, color: scheme.onPrimaryContainer),
+                Icon(icon, size: 32, color: c.onThem),
                 const SizedBox(height: 14),
                 Text(
                   label,
                   style: Theme.of(context).textTheme.titleMedium
-                      ?.copyWith(color: scheme.onPrimaryContainer),
+                      ?.copyWith(color: c.onThem),
                 ),
               ],
             ),

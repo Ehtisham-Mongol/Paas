@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -8,7 +9,10 @@ import '../data/history.dart';
 import '../engine/connector.dart';
 import '../link/bridge.dart';
 import 'chat_item_view.dart';
+import 'logo.dart';
+import 'message_actions.dart';
 import 'motion.dart';
+import 'theme.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen(this.app, this.peer, {super.key});
@@ -20,6 +24,11 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final _text = TextEditingController();
+  final _scroll = ScrollController();
+  final _typing = FocusNode();
+  ChatItem? _replyTo;
+  String? _marked;
+  Timer? _unmark;
   bool _recording = false;
   String? _playing;
   final _opened = DateTime.now();
@@ -29,22 +38,29 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => app.startFinding(Finding.both, this),
-    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      app
+        ..startFinding(Finding.both, this)
+        ..openChat(widget.peer);
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final (files, text) = app.takeShared();
       if (files.isNotEmpty) app.sendFiles(widget.peer, files);
-      if (text != null) _text.text = text;
+      if (text != null) app.sendText(widget.peer, text);
     });
   }
 
   @override
   void dispose() {
-    if (_recording)
+    if (_recording) {
       unawaited(bridge.call<String>('voiceStop', {'keep': false}));
+    }
     if (_playing != null) unawaited(bridge.call<void>('voiceStopPlaying'));
+    app.closeChat(widget.peer);
     scheduleMicrotask(() => app.stopFinding(this));
+    _unmark?.cancel();
+    _scroll.dispose();
+    _typing.dispose();
     _text.dispose();
     super.dispose();
   }
@@ -66,8 +82,48 @@ class _ChatScreenState extends State<ChatScreen> {
   void _send() {
     final t = _text.text.trim();
     if (t.isEmpty) return;
-    app.sendText(widget.peer, t);
+    app.sendText(widget.peer, t, replyTo: _replyTo);
     _text.clear();
+    setState(() => _replyTo = null);
+  }
+
+  void _reply(ChatItem item) {
+    setState(() => _replyTo = item);
+    _typing.requestFocus();
+  }
+
+  /// Older messages are built only while scrolling, so this goes up until
+  /// the one it looks for is there.
+  Future<void> _jump(String id) async {
+    final item = app.history[id];
+    if (item == null || item.deleted) {
+      return _say('That message is no longer on this phone');
+    }
+    final key = GlobalObjectKey(item);
+    for (var n = 0; n < 200 && key.currentContext == null; n++) {
+      final at = _scroll.position;
+      if (at.pixels >= at.maxScrollExtent) break;
+      _scroll.jumpTo(
+        min(at.pixels + at.viewportDimension * .8, at.maxScrollExtent),
+      );
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+    final found = key.currentContext;
+    if (found == null || !found.mounted) return;
+    await Scrollable.ensureVisible(
+      found,
+      alignment: .5,
+      duration: stillMotion(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 250),
+    );
+    if (!mounted) return;
+    setState(() => _marked = id);
+    _unmark?.cancel();
+    _unmark = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _marked = null);
+    });
   }
 
   Future<void> _pick({required bool images}) => _guard(() async {
@@ -111,19 +167,16 @@ class _ChatScreenState extends State<ChatScreen> {
     if (mounted) setState(() => _playing = i.id);
   });
 
-  (String, IconData) get _status {
-    if (app.peerId != widget.peer || app.link == LinkState.idle) {
-      return ('Not connected', Icons.link_off);
-    }
+  bool get _live => app.peerId == widget.peer && app.link != LinkState.idle;
+
+  String get _status {
+    if (!_live) return 'Not connected';
     return switch (app.link) {
-      LinkState.connecting => ('Connecting', Icons.sync),
-      LinkState.reconnecting => ('Reconnecting', Icons.sync),
-      _ when app.slow == SlowReason.settingUp => (
-        'Connected, starting Wi-Fi',
-        Icons.wifi_find,
-      ),
-      _ when app.fast => ('Fast, direct Wi-Fi', Icons.wifi),
-      _ => ('Slow, Bluetooth only', Icons.bluetooth),
+      LinkState.connecting => 'Connecting',
+      LinkState.reconnecting => 'Looking for this phone',
+      _ when app.slow == SlowReason.settingUp => 'Connected, starting Wi-Fi',
+      _ when app.fast => 'Connected, full speed',
+      _ => 'Connected, slow for files',
     };
   }
 
@@ -145,7 +198,7 @@ class _ChatScreenState extends State<ChatScreen> {
         null,
       ),
       SlowReason.oldVersion => (
-        'Install the newest Offline Share on both phones for full speed.',
+        'Install the newest Paas on both phones for full speed.',
         null,
         null,
       ),
@@ -155,73 +208,103 @@ class _ChatScreenState extends State<ChatScreen> {
         app.retryWifi,
       ),
     };
-    if (say == null) return const SizedBox.shrink();
-    final (text, action, go) = say;
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      color: scheme.secondaryContainer,
-      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(color: scheme.onSecondaryContainer),
-            ),
-          ),
-          if (action != null) TextButton(onPressed: go, child: Text(action)),
-        ],
-      ),
+    if (say != null) return _strip(say.$1, say.$2, say.$3);
+    if (_live) return const SizedBox.shrink();
+    final phone = app.nearbyById(widget.peer);
+    final name = app.peerName(widget.peer);
+    if (phone != null && app.link == LinkState.idle) {
+      return _strip('$name is nearby.', 'Connect', () => app.connectTo(phone));
+    }
+    return _strip(
+      'Messages wait here until $name is near with Paas open.',
+      null,
+      null,
     );
   }
 
-  Widget? _connectButton() {
-    if (app.link == LinkState.connecting) return null;
-    final live = app.peerId == widget.peer && app.link != LinkState.idle;
-    if (live) {
-      return TextButton(
-        onPressed: app.disconnect,
-        child: const Text('Disconnect'),
-      );
-    }
-    final phone = app.nearbyById(widget.peer);
-    if (phone == null || app.link != LinkState.idle) return null;
-    return TextButton(
-      onPressed: () => app.connectTo(phone),
-      child: const Text('Connect'),
-    );
-  }
+  Widget _strip(String text, String? action, VoidCallback? go) => Container(
+    width: double.infinity,
+    color: PaasColors.of(context).ground,
+    padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+    // Large text gets the whole width, and never more than a third of the
+    // screen.
+    constraints: BoxConstraints(
+      maxHeight: MediaQuery.sizeOf(context).height / 3,
+    ),
+    child: SingleChildScrollView(
+      child: MediaQuery.textScalerOf(context).scale(10) > 13
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(text),
+                if (action != null)
+                  TextButton(onPressed: go, child: Text(action)),
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(child: Text(text)),
+                if (action != null)
+                  TextButton(onPressed: go, child: Text(action)),
+              ],
+            ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: app,
     builder: (context, _) {
       final items = app.history.chat(widget.peer);
-      final (status, icon) = _status;
+      final name = app.peerName(widget.peer);
       return Scaffold(
         appBar: AppBar(
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          titleSpacing: 0,
+          toolbarHeight: 64,
+          title: Row(
             children: [
-              Text(app.peerName(widget.peer)),
-              Row(
-                key: ValueKey(status),
-                children: [
-                  Icon(icon, size: 14),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      status,
+              LinkMark(
+                _live ? nearnessOf(app.link) : Nearness.apart,
+                height: 36,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      _status,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: PaasColors.of(context).muted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            if (_live)
+              PopupMenuButton<void>(
+                tooltip: 'More',
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    onTap: app.disconnect,
+                    child: Text(
+                      app.isConnected ? 'Disconnect' : 'Stop looking',
                     ),
                   ),
                 ],
               ),
-            ],
-          ),
-          actions: [?_connectButton()],
+          ],
         ),
         body: SafeArea(
           child: Column(
@@ -232,36 +315,52 @@ class _ChatScreenState extends State<ChatScreen> {
                     ? const Center(
                         child: Padding(
                           padding: EdgeInsets.all(32),
-                          child: Text('Write a message or attach a file below'),
+                          child: Text(
+                            'Write a message or attach a file below',
+                            textAlign: TextAlign.center,
+                          ),
                         ),
                       )
                     : ListView.builder(
                         reverse: true,
+                        controller: _scroll,
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         itemCount: items.length,
                         itemBuilder: (context, n) {
                           final i = items[items.length - 1 - n];
-                          return Arrive(
-                            key: ValueKey(i.id),
-                            // Only what arrives while watching moves.
-                            animate: i.time.isAfter(_opened),
-                            fromRight: i.mine,
-                            child: ChatItemView(
-                              i,
-                              ItemActions(
-                                open: _open,
-                                togglePause: app.togglePause,
-                                cancel: app.cancel,
-                                retry: app.retry,
-                                thumbnail: (s) =>
-                                    bridge.call('thumbnail', {'source': s}),
+                          final older = n + 1 < items.length
+                              ? items[items.length - 2 - n]
+                              : null;
+                          final newDay =
+                              older == null ||
+                              daysBetween(older.time, i.time) != 0;
+                          final quoted = app.history[i.replyTo ?? ''];
+                          return Column(
+                            key: GlobalObjectKey(i),
+                            children: [
+                              if (newDay) _Day(i.time),
+                              Arrive(
+                                // Only what arrives while watching moves.
+                                animate: i.time.isAfter(_opened),
+                                fromRight: i.mine,
+                                child: ChatItemView(
+                                  i,
+                                  _actions,
+                                  playing: _playing == i.id,
+                                  marked: _marked == i.id,
+                                  quoteFrom: quoted == null
+                                      ? null
+                                      : quoted.mine
+                                      ? 'You'
+                                      : name,
+                                ),
                               ),
-                              playing: _playing == i.id,
-                            ),
+                            ],
                           );
                         },
                       ),
               ),
+              if (_replyTo case final item? when !item.deleted) _replyBar(item),
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 200),
                 child: _recording ? _recordingBar() : _composer(),
@@ -271,6 +370,37 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       );
     },
+  );
+
+  late final _actions = ItemActions(
+    open: _open,
+    togglePause: app.togglePause,
+    cancel: app.cancel,
+    retry: app.retry,
+    thumbnail: (s) => bridge.call('thumbnail', {'source': s}),
+    jump: _jump,
+    menu: (item, at) =>
+        unawaited(showMessageActions(context, app, item, at, reply: _reply)),
+  );
+
+  Widget _replyBar(ChatItem item) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 8, 4, 0),
+    child: Row(
+      children: [
+        Expanded(
+          child: Quote(
+            from: item.mine ? 'You' : app.peerName(widget.peer),
+            text: item.summary,
+            line: Theme.of(context).colorScheme.primary,
+          ),
+        ),
+        IconButton(
+          tooltip: 'Do not reply',
+          icon: const Icon(Icons.close),
+          onPressed: () => setState(() => _replyTo = null),
+        ),
+      ],
+    ),
   );
 
   Widget _recordingBar() => Padding(
@@ -304,17 +434,13 @@ class _ChatScreenState extends State<ChatScreen> {
         Expanded(
           child: TextField(
             controller: _text,
+            focusNode: _typing,
             minLines: 1,
             maxLines: 5,
             textCapitalization: TextCapitalization.sentences,
             decoration: const InputDecoration(
               hintText: 'Message',
-              filled: true,
               isDense: true,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.all(Radius.circular(22)),
-                borderSide: BorderSide.none,
-              ),
             ),
           ),
         ),
@@ -334,6 +460,20 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
         ),
       ],
+    ),
+  );
+}
+
+class _Day extends StatelessWidget {
+  const _Day(this.time);
+  final DateTime time;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
+    child: Text(
+      dayText(time),
+      style: Theme.of(context).textTheme.bodySmall
+          ?.copyWith(color: PaasColors.of(context).muted),
     ),
   );
 }

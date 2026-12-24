@@ -52,8 +52,10 @@ class AppController extends ChangeNotifier {
   final History history;
 
   LinkState link = LinkState.idle;
-  Finding finding = Finding.off;
-  Object? _findingOwner;
+
+  /// What each open screen needs. The one opened last decides.
+  final _claims = <Object, Finding>{};
+  Finding get finding => _claims.values.lastOrNull ?? Finding.off;
   bool _askAgain = false, _refreshAgain = false;
   bool started = false;
   bool ready = false, bluetoothOn = false, wifiOn = false, locationOn = true;
@@ -65,6 +67,7 @@ class AppController extends ChangeNotifier {
 
   /// The chat that is open, whether or not the app is in front.
   String? _chatOpen;
+  String? get chatOpen => _chatOpen;
   bool _inFront = false;
   String? get chatOnScreen => _inFront ? _chatOpen : null;
   bool get inFront => _inFront;
@@ -190,6 +193,32 @@ class AppController extends ChangeNotifier {
     scheduleMicrotask(notifyListeners);
   }
 
+  /// Whether to say that Android may cut off a closed app. Asked once.
+  bool batteryHint = false;
+
+  void closeBatteryHint() {
+    batteryHint = false;
+    setSetting('batteryAsked', true);
+  }
+
+  Future<void> openBatterySettings() async {
+    try {
+      await bridge.call<void>('openBatterySettings');
+    } on Object catch (e) {
+      notice = errorText(e);
+      notifyListeners();
+    }
+  }
+
+  Future<void> _checkBattery() async {
+    final due =
+        history.peers.isNotEmpty && history.settings['batteryAsked'] != true;
+    final hint = due && await bridge.call<bool>('batteryFree') == false;
+    if (hint == batteryHint) return;
+    batteryHint = hint;
+    notifyListeners();
+  }
+
   int unread(String peer) => history.unread(peer);
 
   /// Connects to a known phone nearby without being asked. The one with the
@@ -279,6 +308,7 @@ class AppController extends ChangeNotifier {
       _refreshing = false;
       notifyListeners();
     }
+    unawaited(_checkBattery().catchError((_) {}));
     if (_refreshAgain) {
       final again = _askAgain;
       _refreshAgain = _askAgain = false;
@@ -288,18 +318,15 @@ class AppController extends ChangeNotifier {
 
   /// Screens claim the radios while open and release them when they close.
   /// A screen that opened later keeps its claim when an older one closes.
-  void startFinding(Finding mode, Object owner) {
-    finding = mode;
-    _findingOwner = owner;
-    if (link == LinkState.idle) nearby.clear();
-    unawaited(refresh(ask: true));
+  void startFinding(Finding mode, Object owner, {bool ask = true}) {
+    _claims
+      ..remove(owner)
+      ..[owner] = mode;
+    unawaited(refresh(ask: ask));
   }
 
   void stopFinding(Object owner) {
-    if (_findingOwner != owner) return;
-    finding = Finding.off;
-    _findingOwner = null;
-    unawaited(refresh());
+    if (_claims.remove(owner) != null) unawaited(refresh());
   }
 
   void _onNative(Map<Object?, Object?> e) {

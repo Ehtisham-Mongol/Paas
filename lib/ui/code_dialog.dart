@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_controller.dart';
+import 'logo.dart';
 import 'motion.dart';
 
 /// Covers the app while both people compare the pairing code.
@@ -29,6 +30,8 @@ class CodeOverlay extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        const LinkMark(Nearness.close, height: 72),
+                        const SizedBox(height: 28),
                         Text(
                           'Does ${request.peerName} show the same code?',
                           style: text.headlineSmall,
