@@ -374,6 +374,8 @@ class PeerSession {
           _emit(FileFailed(id, 'The receiving phone ran out of space'));
           return;
         }
+        // It may have been cancelled during the write.
+        if (_in[id] != i) return;
         i.received += f.body.length;
         _emit(FileProgress(id, i.received));
       case 'end':

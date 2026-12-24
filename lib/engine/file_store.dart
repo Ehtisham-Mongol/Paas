@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -37,41 +38,58 @@ class FileStore {
   final Directory dir;
   final HashFile hashFile;
   final _open = <String, RandomAccessFile>{};
+  final _last = <String, Future<void>>{};
+
+  /// One at a time per file: it cannot be closed while it is being written.
+  Future<T> _inTurn<T>(String id, Future<T> Function() work) {
+    final result = (_last[id] ?? Future.value()).then((_) => work());
+    final settled = result.then<void>((_) {}, onError: (_) {});
+    _last[id] = settled;
+    unawaited(
+      settled.then((_) {
+        if (_last[id] == settled) _last.remove(id);
+      }),
+    );
+    return result;
+  }
 
   File _part(String id) {
     if (!isValidTransferId(id)) throw const FormatException('Bad transfer id');
     return File(p.join(dir.path, '$id.part'));
   }
 
-  Future<int> partialLength(String id) async {
+  Future<int> partialLength(String id) => _inTurn(id, () async {
     final open = _open[id];
     if (open != null) return open.position();
     final f = _part(id);
-    return await f.exists() ? f.length() : 0;
-  }
+    return await f.exists() ? await f.length() : 0;
+  });
 
-  Future<void> append(String id, int offset, Uint8List bytes) async {
-    var file = _open[id];
-    if (file == null) {
-      await dir.create(recursive: true);
-      file = await _part(id).open(mode: FileMode.append);
-      _open[id] = file;
-    }
-    final at = await file.position();
-    if (at != offset) throw FormatException('Expected offset $at, got $offset');
-    await file.writeFrom(bytes);
-  }
+  Future<void> append(String id, int offset, Uint8List bytes) =>
+      _inTurn(id, () async {
+        var file = _open[id];
+        if (file == null) {
+          await dir.create(recursive: true);
+          file = await _part(id).open(mode: FileMode.append);
+          _open[id] = file;
+        }
+        final at = await file.position();
+        if (at != offset)
+          throw FormatException('Expected offset $at, got $offset');
+        await file.writeFrom(bytes);
+      });
 
-  Future<File> finish(String id, String name, String expectedSha256) async {
-    await release(id);
-    final part = _part(id);
-    if (!await part.exists()) await part.create(recursive: true);
-    if (await hashFile(part) != expectedSha256) {
-      await part.delete();
-      throw CorruptFileException();
-    }
-    return part.rename(await _freePath(safeName(name)));
-  }
+  Future<File> finish(String id, String name, String expectedSha256) =>
+      _inTurn(id, () async {
+        await _close(id);
+        final part = _part(id);
+        if (!await part.exists()) await part.create(recursive: true);
+        if (await hashFile(part) != expectedSha256) {
+          await part.delete();
+          throw CorruptFileException();
+        }
+        return part.rename(await _freePath(safeName(name)));
+      });
 
   Future<String> _freePath(String name) async {
     final base = p.basenameWithoutExtension(name);
@@ -83,17 +101,19 @@ class FileStore {
     return path;
   }
 
-  Future<void> release(String id) async => _open.remove(id)?.close();
+  Future<void> _close(String id) async => _open.remove(id)?.close();
+
+  Future<void> release(String id) => _inTurn(id, () => _close(id));
 
   Future<void> releaseAll() async {
-    for (final id in _open.keys.toList()) {
+    for (final id in {..._open.keys, ..._last.keys}) {
       await release(id);
     }
   }
 
-  Future<void> discard(String id) async {
-    await release(id);
+  Future<void> discard(String id) => _inTurn(id, () async {
+    await _close(id);
     final f = _part(id);
     if (await f.exists()) await f.delete();
-  }
+  });
 }

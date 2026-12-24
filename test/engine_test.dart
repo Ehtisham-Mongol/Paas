@@ -179,6 +179,15 @@ void main() {
       );
       expect(inbox.listSync(), isEmpty);
     });
+    test('discard waits for a write in progress', () async {
+      final s = FileStore(inbox);
+      for (var n = 0; n < 20; n++) {
+        final writing = s.append(id1, 0, Uint8List(8 << 20));
+        await s.discard(id1);
+        await writing;
+        expect(inbox.listSync(), isEmpty);
+      }
+    });
   });
 
   group('session over TCP', () {
