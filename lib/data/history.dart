@@ -18,6 +18,13 @@ class ChatItem {
     this.source,
     this.state = ItemState.waiting,
     this.error,
+    this.replyTo,
+    this.quote,
+    this.read = false,
+    this.readAcked = false,
+    this.seen = false,
+    this.deleted = false,
+    this.deletePending = false,
     DateTime? time,
   }) : time = time ?? DateTime.now();
 
@@ -32,6 +39,14 @@ class ChatItem {
     source: j['source'] as String?,
     state: ItemState.values.byName(j['state'] as String),
     error: j['error'] as String?,
+    replyTo: j['replyTo'] as String?,
+    quote: j['quote'] as String?,
+    // Version 1 did not keep these: what it received counts as read.
+    read: j['read'] as bool? ?? true,
+    readAcked: j['readAcked'] as bool? ?? true,
+    seen: j['seen'] as bool? ?? false,
+    deleted: j['deleted'] as bool? ?? false,
+    deletePending: j['deletePending'] as bool? ?? false,
     time: DateTime.fromMillisecondsSinceEpoch(j['time'] as int),
   );
 
@@ -40,7 +55,20 @@ class ChatItem {
   final ItemKind kind;
 
   /// The message, or the file's name.
-  final String text;
+  String text;
+
+  /// The message that this one answers, and the start of its text.
+  String? replyTo, quote;
+
+  /// Received: opened on this phone, and the other phone knows.
+  bool read, readAcked;
+
+  /// Sent: opened on the other phone.
+  bool seen;
+
+  /// Hidden, but remembered so that it does not come back. Pending while
+  /// the other phone still has to delete it too.
+  bool deleted, deletePending;
   int size, bytes;
 
   /// Where the file is on this phone: a path or a content address.
@@ -51,6 +79,21 @@ class ChatItem {
 
   /// Live only, never saved.
   double speed = 0;
+
+  /// Handed to the connection, not yet confirmed. Never saved.
+  bool sent = false;
+
+  bool get isUnread =>
+      !mine && !read && !deleted && (!isFile || state == ItemState.done);
+
+  /// One line for lists, quotes and notifications.
+  String get summary => switch (kind) {
+    ItemKind.text => text,
+    ItemKind.image => 'Photo: $text',
+    ItemKind.video => 'Video: $text',
+    ItemKind.voice => 'Voice message',
+    ItemKind.file => 'File: $text',
+  };
 
   bool get isFile => kind != ItemKind.text;
   bool get isOpen =>
@@ -69,6 +112,13 @@ class ChatItem {
     'source': source,
     'state': state.name,
     'error': error,
+    'replyTo': ?replyTo,
+    'quote': ?quote,
+    'read': read,
+    'readAcked': readAcked,
+    if (seen) 'seen': true,
+    if (deleted) 'deleted': true,
+    if (deletePending) 'deletePending': true,
     'time': time.millisecondsSinceEpoch,
   };
 }
@@ -106,8 +156,10 @@ class History {
           p['secret'] as String,
         );
       }
+      final old = DateTime.now().subtract(const Duration(days: 30));
       for (final i in j['items'] as List) {
         final item = ChatItem.fromJson(i as Map<String, dynamic>);
+        if (item.deleted && item.time.isBefore(old)) continue;
         if (item.state == ItemState.active) item.state = ItemState.waiting;
         items.add(item);
         _byId[item.id] = item;
@@ -134,8 +186,11 @@ class History {
 
   List<ChatItem> chat(String peer) => [
     for (final i in items)
-      if (i.peer == peer) i,
+      if (i.peer == peer && !i.deleted) i,
   ];
+
+  int unread(String peer) =>
+      items.where((i) => i.peer == peer && i.isUnread).length;
 
   /// Saves soon; many changes in a row are written once.
   void changed() => _timer ??= Timer(saveDelay, save);

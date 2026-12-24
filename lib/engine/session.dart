@@ -56,8 +56,34 @@ class FileSource implements ByteSource {
 sealed class SessionEvent {}
 
 class TextReceived extends SessionEvent {
-  TextReceived(this.id, this.text);
+  TextReceived(this.id, this.text, [this.replyTo, this.quote]);
   final String id, text;
+
+  /// The message that this one answers, and the start of its text.
+  final String? replyTo, quote;
+}
+
+/// The other person has seen this message or file.
+class Seen extends SessionEvent {
+  Seen(this.id);
+  final String id;
+}
+
+/// The other phone knows that this one has seen a message.
+class SeenConfirmed extends SessionEvent {
+  SeenConfirmed(this.id);
+  final String id;
+}
+
+/// The other person deleted something for both.
+class Deleted extends SessionEvent {
+  Deleted(this.id);
+  final String id;
+}
+
+class DeleteConfirmed extends SessionEvent {
+  DeleteConfirmed(this.id);
+  final String id;
 }
 
 class TextDelivered extends SessionEvent {
@@ -211,8 +237,18 @@ class PeerSession {
   Future<void> get done => _closed.future;
   bool get isClosed => _closed.isCompleted;
 
-  void sendText(String id, String text) =>
-      _post({'t': 'text', 'id': id, 'text': text});
+  void sendText(String id, String text, {String? replyTo, String? quote}) =>
+      _post({
+        't': 'text',
+        'id': id,
+        'text': text,
+        'replyTo': ?replyTo,
+        'quote': ?quote,
+      });
+
+  void sendSeen(String id) => _post({'t': 'seen', 'id': id});
+
+  void sendDelete(String id) => _post({'t': 'delete', 'id': id});
 
   void sendFile(
     String id,
@@ -415,8 +451,29 @@ class PeerSession {
     id as String;
     switch (f.type) {
       case 'text':
-        _emit(TextReceived(id, h['text'] as String));
+        final quote = h['quote'] as String?;
+        _emit(
+          TextReceived(
+            id,
+            h['text'] as String,
+            isValidTransferId(h['replyTo']) ? h['replyTo'] as String : null,
+            quote != null && quote.length > 200
+                ? quote.substring(0, 200)
+                : quote,
+          ),
+        );
         _post({'t': 'got', 'id': id});
+      case 'seen':
+        _emit(Seen(id));
+        _post({'t': 'seenGot', 'id': id});
+      case 'seenGot':
+        _emit(SeenConfirmed(id));
+      case 'delete':
+        if (_in.containsKey(id)) await _drop(id);
+        _emit(Deleted(id));
+        _post({'t': 'deleteGot', 'id': id});
+      case 'deleteGot':
+        _emit(DeleteConfirmed(id));
       case 'got':
         _emit(TextDelivered(id));
       case 'offer':

@@ -1,5 +1,6 @@
 package com.offlineshare.app
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -34,7 +35,7 @@ class Files(private val context: Context) {
     fun inbox(): File {
         @Suppress("DEPRECATION")
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        return File(downloads, "Offline Share").apply { mkdirs() }
+        return File(downloads, "Paas").apply { mkdirs() }
     }
 
     fun freeSpace(): Long = StatFs(inbox().path).availableBytes
@@ -100,7 +101,7 @@ class Files(private val context: Context) {
         return runCatching { done.get(10, TimeUnit.SECONDS) }.getOrNull()?.toString()
     }
 
-    fun open(source: String) {
+    fun open(screen: Activity, source: String) {
         val uri = if (source.startsWith("/")) {
             if (!File(source).exists()) throw IOException("The file no longer exists")
             Uri.parse(publish(source) ?: throw IOException("Could not open the file"))
@@ -112,7 +113,7 @@ class Files(private val context: Context) {
             .setDataAndType(uri, type)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {
-            context.startActivity(Intent.createChooser(view, null))
+            screen.startActivity(Intent.createChooser(view, null))
         } catch (e: RuntimeException) {
             throw IOException("No app can open this file")
         }

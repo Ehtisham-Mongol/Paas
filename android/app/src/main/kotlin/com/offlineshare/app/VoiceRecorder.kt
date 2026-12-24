@@ -2,26 +2,27 @@ package com.offlineshare.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import java.io.File
 import java.io.IOException
 
-class VoiceRecorder(private val activity: Activity) {
+class VoiceRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var file: File? = null
     private var player: MediaPlayer? = null
 
     /** False means the microphone permission was just asked for. */
     @Synchronized
-    fun start(): Boolean {
+    fun start(activity: Activity): Boolean {
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             activity.runOnUiThread { activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 44) }
             return false
         }
         stop(false)
-        val target = File(File(activity.filesDir, "voice").apply { mkdirs() }, "voice-${System.currentTimeMillis()}.m4a")
+        val target = File(File(context.filesDir, "voice").apply { mkdirs() }, "voice-${System.currentTimeMillis()}.m4a")
         @Suppress("DEPRECATION")
         val r = MediaRecorder()
         try {

@@ -10,6 +10,7 @@ import 'package:offline_share/engine/duplex.dart';
 import 'package:offline_share/engine/file_store.dart';
 import 'package:offline_share/engine/running_hash.dart';
 import 'package:offline_share/engine/session.dart';
+import 'package:offline_share/link/bridge.dart';
 
 const id1 = 'aaaaaaaa-1', id2 = 'bbbbbbbb-2';
 
@@ -172,3 +173,6 @@ Future<(Side, Side)> connect({
   });
   return (a, b);
 }
+
+PickedFile picked(File f) =>
+    PickedFile(f.path, f.uri.pathSegments.last, f.lengthSync(), '');

@@ -39,6 +39,7 @@ class _ShareAppState extends State<ShareApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     app.addListener(_showNotice);
+    _setInFront(WidgetsBinding.instance.lifecycleState);
   }
 
   @override
@@ -67,11 +68,13 @@ class _ShareAppState extends State<ShareApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) unawaited(app.history.save());
-    if (state == AppLifecycleState.resumed && app.started) {
-      unawaited(app.refresh());
-    }
+    _setInFront(state);
   }
+
+  /// A dialog or the notification shade on top leaves the app in front.
+  void _setInFront(AppLifecycleState? state) => app.setInFront(
+    state == AppLifecycleState.resumed || state == AppLifecycleState.inactive,
+  );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
