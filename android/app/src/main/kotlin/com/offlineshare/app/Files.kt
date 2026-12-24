@@ -35,7 +35,13 @@ class Files(private val context: Context) {
     fun inbox(): File {
         @Suppress("DEPRECATION")
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        return File(downloads, "Paas").apply { mkdirs() }
+        val inbox = File(downloads, "Paas").apply { mkdirs() }
+        // Files that were on their way when version 1.2.0 was updated.
+        File(downloads, "Offline Share").listFiles { f -> f.name.endsWith(".part") }?.forEach {
+            val moved = File(inbox, it.name)
+            if (!moved.exists()) it.renameTo(moved)
+        }
+        return inbox
     }
 
     fun freeSpace(): Long = StatFs(inbox().path).availableBytes

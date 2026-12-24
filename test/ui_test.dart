@@ -372,6 +372,67 @@ void main() {
     await close(t, app);
   });
 
+  testWidgets('shared files go only to the phone that was chosen', (t) async {
+    final app = controller();
+    app.history.peers[sara] = KnownPeer(sara, 'Sara', '');
+    await t.pumpWidget(ShareApp(app));
+    await settle(t);
+    app
+      ..sharedFromOutside = true
+      ..addShared([PickedFile('content://x', 'trip.jpg', 2048, 'image/jpeg')]);
+    await settle(t);
+    await settle(t);
+    await t.tap(find.text('Choose a phone'));
+    await settle(t);
+    // Ali's phone connects by itself.
+    live(app);
+    app.setSetting('x', 1);
+    await settle(t);
+    expect(app.history.items, isEmpty);
+    expect(find.byType(ChatScreen), findsNothing);
+    await t.tap(find.text('Send to Ali ka phone'));
+    await settle(t);
+    expect(app.history.chat(ali).single.text, 'trip.jpg');
+    expect(app.sharedFiles, isEmpty);
+    await close(t, app);
+  });
+
+  testWidgets('a notification does not send picked files to its chat', (
+    t,
+  ) async {
+    final app = controller();
+    await t.pumpWidget(ShareApp(app));
+    await settle(t);
+    await t.tap(find.text('Send files'));
+    await settle(t);
+    app.addShared([PickedFile('content://x', 'trip.jpg', 2048, 'image/jpeg')]);
+    await settle(t);
+    app
+      ..chatToOpen = ali
+      ..setSetting('x', 1);
+    await settle(t);
+    await settle(t);
+    expect(find.byType(ChatScreen), findsOne);
+    expect(app.history.items, isEmpty);
+    expect(app.sharedFiles, isEmpty);
+    await close(t, app);
+  });
+
+  testWidgets('sharing again replaces what was picked before', (t) async {
+    final app = controller();
+    await t.pumpWidget(ShareApp(app));
+    await settle(t);
+    for (final name in ['one.jpg', 'two.jpg']) {
+      app.shareIn([PickedFile('content://x', name, 2048, 'image/jpeg')], null);
+      await settle(t);
+      await settle(t);
+    }
+    expect(find.text('one.jpg'), findsNothing);
+    expect(find.text('two.jpg'), findsOne);
+    expect(app.sharedFiles.single.name, 'two.jpg');
+    await close(t, app);
+  });
+
   testWidgets('a press offers what fits the message', (t) async {
     final app = controller();
     app.history

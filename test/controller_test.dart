@@ -7,7 +7,10 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:offline_share/app_controller.dart';
 import 'package:offline_share/data/history.dart';
+import 'package:offline_share/engine/connector.dart';
+import 'package:offline_share/engine/pairing.dart';
 import 'package:offline_share/engine/session.dart';
+import 'package:offline_share/link/bridge.dart';
 
 import 'fake_bridge.dart';
 import 'helpers.dart';
@@ -87,7 +90,8 @@ void main() {
         expect(app.link, LinkState.reconnecting);
         async.elapse(const Duration(minutes: 3));
         final early = bridge.named('startScan').length;
-        expect(early, inInclusiveRange(16, 19));
+        // Starting asks a few times; asking again changes nothing.
+        expect(early, inInclusiveRange(16, 22));
         async.elapse(const Duration(minutes: 10));
         expect(
           bridge.named('startScan').length - early,
@@ -120,6 +124,47 @@ void main() {
         async.elapse(const Duration(minutes: 5));
         expect(bridge.named('openPipe'), isEmpty);
         expect(bridge.named('startScan').length, n);
+      });
+    });
+
+    test('other phones can be found while one is looked for', () {
+      for (final started in [true, false]) {
+        timed(before: () => lost(started: started), (async, app) {
+          async.elapse(const Duration(seconds: 20));
+          app.startFinding(Finding.both, "screen", ask: false);
+          bridge.near(small);
+          async.elapse(const Duration(seconds: 6));
+          final last = bridge.calls
+              .map((c) => c.$1)
+              .lastWhere((m) => m == 'startScan' || m == 'stopScan');
+          expect(last, 'startScan', reason: 'started: $started');
+          expect(bridge.named('startVisible'), isNotEmpty);
+          bridge.near(small);
+          async.elapse(const Duration(seconds: 6));
+          expect(app.nearbyById(small), isNotNull);
+          expect(app.link, LinkState.reconnecting);
+        });
+      }
+    });
+
+    test('opening the app searches steadily again', () {
+      timed(before: lost, (async, app) {
+        app.setInFront(false);
+        async.elapse(const Duration(minutes: 10));
+        final n = bridge.named('startScan').length;
+        app.setInFront(true);
+        async.elapse(const Duration(minutes: 1));
+        expect(bridge.named('startScan').length - n, greaterThan(4));
+      });
+    });
+
+    test('Bluetooth coming back makes this phone visible again', () {
+      timed(before: () => lost(started: false), (async, app) {
+        async.elapse(const Duration(minutes: 1));
+        final n = bridge.named('startVisible').length;
+        bridge.emit({'e': 'bluetooth', 'on': true});
+        async.elapse(const Duration(seconds: 1));
+        expect(bridge.named('startVisible').length, n + 1);
       });
     });
 
@@ -185,6 +230,24 @@ void main() {
       });
     });
 
+    test('not while a phone is being chosen', () {
+      timed((async, app) {
+        app.addShared([PickedFile('/x', 'x.jpg', 1, 'image/jpeg')]);
+        bridge.near(large);
+        async.elapse(const Duration(seconds: 5));
+        expect(called(), isEmpty);
+        app.takeShared();
+        app.choosing.add("screen");
+        bridge.near(large);
+        async.elapse(const Duration(seconds: 5));
+        expect(called(), isEmpty);
+        app.choosing.remove("screen");
+        bridge.near(large);
+        async.elapse(const Duration(seconds: 5));
+        expect(called(), [large]);
+      });
+    });
+
     test('never from behind another app', () {
       timed((async, app) {
         app.setInFront(false);
@@ -213,6 +276,8 @@ void main() {
       addTearDown(() async {
         app.dispose();
         await ali.session.close();
+        // A save may still be writing into the folder.
+        await history.save();
       });
     }
 
@@ -353,6 +418,123 @@ void main() {
       expect(Directory('${tmp.path}/ali').listSync(), isEmpty);
     });
 
+    test('a third known phone stays known after calling a busy one', () async {
+      await meet();
+      history.peers[large] = KnownPeer(large, 'Cee', base64Encode(secret));
+      final (mine, theirs) = PipeDuplex.pair();
+      bridge.emit({'e': 'incoming', 'pipe': bridge.openPair(theirs)});
+      final paired = await pair(
+        raw: mine,
+        initiator: true,
+        myId: large,
+        myName: 'Cee',
+        knownSecret: (_) async => secret,
+        confirm: (_, _) async => false,
+      );
+      await until(() => bridge.named('closePipe').isNotEmpty);
+      expect(app.peerId, small);
+      expect(app.isConnected, isTrue);
+      expect(history.peers[large]!.secret, base64Encode(paired.secret));
+      expect(history.peers[large]!.secret, base64Encode(secret));
+      await ali.session.leave();
+      await until(() => app.link == LinkState.idle);
+      final cee = await Remote.connect(
+        bridge,
+        large,
+        Directory('${tmp.path}/cee'),
+        secret: paired.secret,
+      );
+      await until(() => app.isConnected);
+      expect(app.peerId, large);
+      await cee.session.close();
+    });
+
+    test('Disconnect while the lost phone returns does not stick', () async {
+      await meet();
+      final (mine, theirs) = PipeDuplex.pair();
+      await ali.session.close();
+      await until(() => app.link == LinkState.reconnecting);
+      bridge.emit({'e': 'incoming', 'pipe': bridge.openPair(theirs)});
+      final paired = pair(
+        raw: mine,
+        initiator: true,
+        myId: small,
+        myName: 'Ali',
+        knownSecret: (_) async {
+          // Disconnect lands in the middle of the handshake.
+          unawaited(app.disconnect());
+          return base64Decode(history.peers[small]!.secret);
+        },
+        confirm: (_, _) async => false,
+      );
+      await paired.then((_) {}, onError: (_) {});
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(app.link, LinkState.idle);
+    });
+
+    test('a phone that knows us, but not we it, asks nothing', () async {
+      await meet();
+      await ali.session.leave();
+      await until(() => app.link == LinkState.idle);
+      app.clearNotice();
+      final (mine, theirs) = PipeDuplex.pair();
+      bridge.emit({'e': 'incoming', 'pipe': bridge.openPair(theirs)});
+      await expectLater(
+        pair(
+          raw: mine,
+          initiator: true,
+          myId: large,
+          myName: 'Cee',
+          knownSecret: (_) async => secret,
+          confirm: (_, _) async => false,
+          onlyKnown: true,
+        ),
+        throwsA(isA<CodeNeeded>()),
+      );
+      await until(() => app.link == LinkState.idle);
+      expect(app.codeRequest, isNull);
+      expect(app.notice, isNull);
+    });
+
+    test('deleting an unfinished file leaves nothing behind', () async {
+      await meet();
+      File part(String id) => File('${inbox.path}/$id.part');
+      ChatItem received(String id, ItemState state) {
+        final i = ChatItem(
+          id: id,
+          peer: small,
+          mine: false,
+          kind: ItemKind.file,
+          text: 'x.mp4',
+          size: 9,
+          bytes: 5,
+          state: state,
+        );
+        history.add(i);
+        part(id).writeAsBytesSync([1, 2, 3, 4, 5]);
+        return i;
+      }
+
+      // They deleted it while the phones were apart.
+      received('pppppppp-1', ItemState.waiting);
+      ali.session.sendDelete('pppppppp-1');
+      await ali.wait<DeleteConfirmed>();
+      await until(() => !part('pppppppp-1').existsSync());
+      await app.deleteForMe(received('pppppppp-2', ItemState.failed));
+      expect(part('pppppppp-2').existsSync(), isFalse);
+      await app.cancel(received('pppppppp-3', ItemState.waiting));
+      expect(part('pppppppp-3').existsSync(), isFalse);
+    });
+
+    test('a very long text goes in parts and the chat stays up', () async {
+      await meet();
+      final long = 'a\u{1F600}' * 100000;
+      app.sendText(small, long);
+      await until(() => history.items.every((i) => i.state == ItemState.done));
+      expect(app.isConnected, isTrue);
+      expect(ali.log.whereType<TextReceived>().map((t) => t.text).join(), long);
+    });
+
     test('forwarding waits for that phone, a missing file says so', () async {
       await meet();
       history.peers[large] = KnownPeer(large, 'Large', '');
@@ -373,6 +555,30 @@ void main() {
       await until(() => sent.state == ItemState.failed);
       expect(sent.error, 'This file is no longer on this phone');
     });
+  });
+
+  test('an old message deleted for both is kept until they know', () async {
+    final f = File('${tmp.path}/d.json');
+    final h = History(f);
+    ChatItem old(String id) =>
+        item(id, small, mine: true, time: DateTime(2020))..deleted = true;
+    h
+      ..add(old('waiting')..deletePending = true)
+      ..add(old('recent')..deletedAt = DateTime.now())
+      ..add(old('gone')..deletedAt = DateTime(2020, 2));
+    await h.save();
+    final again = History(f);
+    await again.load();
+    expect(again.items.map((i) => i.id), ['waiting', 'recent']);
+  });
+
+  test('one failed save does not stop later ones', () async {
+    final dir = Directory('${tmp.path}/later');
+    final h = History(File('${dir.path}/h.json'));
+    await expectLater(h.save(), throwsA(anything));
+    dir.createSync();
+    await h.save();
+    expect(File('${dir.path}/h.json').existsSync(), isTrue);
   });
 
   test('a chat list from version 1.2.0 loads and counts as read', () async {

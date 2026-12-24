@@ -25,6 +25,7 @@ class ChatItem {
     this.seen = false,
     this.deleted = false,
     this.deletePending = false,
+    this.deletedAt,
     DateTime? time,
   }) : time = time ?? DateTime.now();
 
@@ -47,6 +48,9 @@ class ChatItem {
     seen: j['seen'] as bool? ?? false,
     deleted: j['deleted'] as bool? ?? false,
     deletePending: j['deletePending'] as bool? ?? false,
+    deletedAt: j['deletedAt'] == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(j['deletedAt'] as int),
     time: DateTime.fromMillisecondsSinceEpoch(j['time'] as int),
   );
 
@@ -69,6 +73,7 @@ class ChatItem {
   /// Hidden, but remembered so that it does not come back. Pending while
   /// the other phone still has to delete it too.
   bool deleted, deletePending;
+  DateTime? deletedAt;
   int size, bytes;
 
   /// Where the file is on this phone: a path or a content address.
@@ -119,6 +124,7 @@ class ChatItem {
     if (seen) 'seen': true,
     if (deleted) 'deleted': true,
     if (deletePending) 'deletePending': true,
+    if (deletedAt case final at?) 'deletedAt': at.millisecondsSinceEpoch,
     'time': time.millisecondsSinceEpoch,
   };
 }
@@ -159,7 +165,11 @@ class History {
       final old = DateTime.now().subtract(const Duration(days: 30));
       for (final i in j['items'] as List) {
         final item = ChatItem.fromJson(i as Map<String, dynamic>);
-        if (item.deleted && item.time.isBefore(old)) continue;
+        if (item.deleted &&
+            !item.deletePending &&
+            (item.deletedAt ?? item.time).isBefore(old)) {
+          continue;
+        }
         if (item.state == ItemState.active) item.state = ItemState.waiting;
         items.add(item);
         _byId[item.id] = item;
@@ -206,7 +216,8 @@ class History {
       ],
       'items': items,
     });
-    return _saving = _saving.then((_) async {
+    // A save that failed must not stop this one.
+    return _saving = _saving.catchError((_) {}).then((_) async {
       final next = File('${_file.path}.new');
       await next.writeAsString(data, flush: true);
       await next.rename(_file.path);

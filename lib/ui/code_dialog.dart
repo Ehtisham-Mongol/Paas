@@ -16,60 +16,62 @@ class CodeOverlay extends StatelessWidget {
       fontWeight: FontWeight.w700,
       color: Theme.of(context).colorScheme.primary,
     );
-    return Material(
-      color: Theme.of(context).colorScheme.surface,
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: Center(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const LinkMark(Nearness.close, height: 72),
-                        const SizedBox(height: 28),
-                        Text(
-                          'Does ${request.peerName} show the same code?',
-                          style: text.headlineSmall,
-                        ),
-                        const SizedBox(height: 28),
-                        Semantics(
-                          label: request.code.split('').join(' '),
-                          excludeSemantics: true,
-                          child: FittedBox(
-                            child: Row(
-                              children: [
-                                for (final (n, d)
-                                    in request.code.characters.indexed)
-                                  Padding(
-                                    padding: EdgeInsets.only(
-                                      right: n == 2 ? 28 : 6,
+    return BlockSemantics(
+      child: Material(
+        color: Theme.of(context).colorScheme.surface,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const LinkMark(Nearness.close, height: 72),
+                          const SizedBox(height: 28),
+                          Text(
+                            'Does ${request.peerName} show the same code?',
+                            style: text.headlineSmall,
+                          ),
+                          const SizedBox(height: 28),
+                          Semantics(
+                            label: request.code.split('').join(' '),
+                            excludeSemantics: true,
+                            child: FittedBox(
+                              child: Row(
+                                children: [
+                                  for (final (n, d)
+                                      in request.code.characters.indexed)
+                                    Padding(
+                                      padding: EdgeInsets.only(
+                                        right: n == 2 ? 28 : 6,
+                                      ),
+                                      child: _Digit(d, n, digits),
                                     ),
-                                    child: _Digit(d, n, digits),
-                                  ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-              FilledButton(
-                onPressed: () => request.answer(true),
-                child: const Text('Yes, the codes match'),
-              ),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: () => request.answer(false),
-                child: const Text('No, do not connect'),
-              ),
-            ],
+                FilledButton(
+                  onPressed: () => request.answer(true),
+                  child: const Text('Yes, the codes match'),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => request.answer(false),
+                  child: const Text('No, do not connect'),
+                ),
+              ],
+            ),
           ),
         ),
       ),

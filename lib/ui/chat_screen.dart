@@ -15,8 +15,11 @@ import 'motion.dart';
 import 'theme.dart';
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen(this.app, this.peer, {super.key});
+  const ChatScreen(this.app, this.peer, {this.share, super.key});
   final AppController app;
+
+  /// Files and text that were picked for this person, sent once.
+  final (List<PickedFile>, String?)? share;
   final String peer;
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -44,7 +47,8 @@ class _ChatScreenState extends State<ChatScreen> {
         ..openChat(widget.peer);
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final (files, text) = app.takeShared();
+      if (widget.share == null) return;
+      final (files, text) = widget.share!;
       if (files.isNotEmpty) app.sendFiles(widget.peer, files);
       if (text != null) app.sendText(widget.peer, text);
     });

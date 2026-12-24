@@ -26,7 +26,9 @@ class _FindScreenState extends State<FindScreen> {
   @override
   void initState() {
     super.initState();
-    app.addListener(_onChange);
+    app
+      ..choosing.add(this)
+      ..addListener(_onChange);
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => app.startFinding(Finding.both, this),
     );
@@ -34,7 +36,9 @@ class _FindScreenState extends State<FindScreen> {
 
   @override
   void dispose() {
-    app.removeListener(_onChange);
+    app
+      ..choosing.remove(this)
+      ..removeListener(_onChange);
     scheduleMicrotask(() => app.stopFinding(this));
     super.dispose();
   }
@@ -44,10 +48,23 @@ class _FindScreenState extends State<FindScreen> {
     // Only a connection made while looking leads on to its chat.
     if (!app.isConnected) _wasConnected = false;
     if (!app.isConnected || _wasConnected || _left || !mounted) return;
+    // What was picked goes to the phone that was tapped, not to one that
+    // happened to connect.
+    final chosen = _chosen;
+    if (app.hasShare && (chosen == null || !app.peerId!.startsWith(chosen))) {
+      return;
+    }
+    _openChat();
+  }
+
+  void _openChat() {
     _left = true;
+    final share = app.hasShare ? app.takeShared() : null;
     unawaited(
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute<void>(builder: (_) => ChatScreen(app, app.peerId!)),
+        MaterialPageRoute<void>(
+          builder: (_) => ChatScreen(app, app.peerId!, share: share),
+        ),
         (r) => r.isFirst,
       ),
     );
@@ -98,10 +115,21 @@ class _FindScreenState extends State<FindScreen> {
         const SizedBox(height: 8),
         const Text('Paas connects two phones at a time.'),
         const SizedBox(height: 16),
-        FilledButton(
-          onPressed: app.disconnect,
-          child: Text('Disconnect from $name', textAlign: TextAlign.center),
-        ),
+        if (app.hasShare) ...[
+          FilledButton(
+            onPressed: _openChat,
+            child: Text('Send to $name', textAlign: TextAlign.center),
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: app.disconnect,
+            child: Text('Disconnect from $name', textAlign: TextAlign.center),
+          ),
+        ] else
+          FilledButton(
+            onPressed: app.disconnect,
+            child: Text('Disconnect from $name', textAlign: TextAlign.center),
+          ),
       ];
     }
     if (wall case (final words, final action, final go)) {

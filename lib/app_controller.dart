@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -92,6 +93,23 @@ class AppController extends ChangeNotifier {
   /// Shared in from another app, waiting for a chat to be opened.
   List<PickedFile> sharedFiles = [];
   String? sharedText;
+
+  bool get hasShare => sharedFiles.isNotEmpty || sharedText != null;
+
+  /// Counts shares, so that a screen only clears up its own.
+  int shareNumber = 0;
+
+  /// Screens on which a phone is being chosen. No phone connects by itself
+  /// meanwhile.
+  final choosing = <Object>{};
+
+  void shareIn(List<PickedFile> files, String? text) {
+    shareNumber++;
+    sharedFiles = files;
+    sharedText = text;
+    sharedFromOutside = true;
+    notifyListeners();
+  }
 
   /// Set when another app shared something, until the send screen opens.
   bool sharedFromOutside = false;
@@ -248,6 +266,8 @@ class AppController extends ChangeNotifier {
       ready &&
       link == LinkState.idle &&
       codeRequest == null &&
+      choosing.isEmpty &&
+      !hasShare &&
       (_autoPause == null || now().isAfter(_autoPause!));
 
   (String, NearbyPhone)? _bestNearby() {
@@ -294,13 +314,12 @@ class AppController extends ChangeNotifier {
       locationOn = s['location'] == true;
       ready = permitted && bluetoothOn && locationOn;
       problem = null;
-      if (ready && link == LinkState.idle) {
+      if (ready && (link == LinkState.idle || link == LinkState.reconnecting)) {
         // Looking for phones is for people who look at the screen.
-        final finding = _inFront ? this.finding : Finding.off;
-        await (finding.visible
+        await (_mustBeVisible
             ? bridge.call<void>('startVisible', {'id': myId, 'name': myName})
             : bridge.call<void>('stopVisible'));
-        await bridge.call<void>(finding.searching ? 'startScan' : 'stopScan');
+        await bridge.call<void>(_mustScan ? 'startScan' : 'stopScan');
       }
     } on Object catch (e) {
       problem = errorText(e);
@@ -315,6 +334,12 @@ class AppController extends ChangeNotifier {
       await refresh(ask: again);
     }
   }
+
+  Finding get _wanted => _inFront ? finding : Finding.off;
+  bool _seeking = false;
+  bool get _mustScan => _wanted.searching || _seeking;
+  bool get _mustBeVisible =>
+      _wanted.visible || (link == LinkState.reconnecting && !_startedLink);
 
   /// Screens claim the radios while open and release them when they close.
   /// A screen that opened later keeps its claim when an older one closes.
@@ -352,6 +377,8 @@ class AppController extends ChangeNotifier {
         wifiOn = e['on'] == true;
         _wifiCameOn();
         notifyListeners();
+      case 'bluetooth':
+        unawaited(refresh());
       case 'visibleFailed':
         problem = 'Other phones cannot see this one. Turn Bluetooth off and on again.';
         notifyListeners();
@@ -371,13 +398,10 @@ class AppController extends ChangeNotifier {
         chatToOpen = e['peer']! as String;
         notifyListeners();
       case 'shared':
-        sharedFiles = [
+        shareIn([
           for (final m in e['files']! as List<Object?>)
             PickedFile.fromMap(m! as Map<Object?, Object?>),
-        ];
-        sharedText = e['text'] as String?;
-        sharedFromOutside = true;
-        notifyListeners();
+        ], e['text'] as String?);
     }
   }
 
@@ -425,6 +449,10 @@ class AppController extends ChangeNotifier {
     peerId = _awaited;
     if (message != null) notice = message;
     notifyListeners();
+    // Connecting stopped it.
+    if (_mustScan) {
+      unawaited(bridge.call<void>('startScan').catchError((_) {}));
+    }
   }
 
   /// [quiet] tries never bother anyone with a code or a failure.
@@ -435,11 +463,14 @@ class AppController extends ChangeNotifier {
   }) async {
     // While a chat is live, only its own phone may come back in.
     final liveWith = _session == null ? null : peerId;
-    final attempt = ++_attempt;
-    if (liveWith == null) link = LinkState.connecting;
+    // A call during a live chat changes nothing until it is accepted.
+    var attempt = liveWith == null ? ++_attempt : _attempt;
+    var taken = liveWith == null, asked = false;
+    if (taken) link = LinkState.connecting;
     notifyListeners();
     try {
       final paired = await pair(
+        onlyKnown: quiet,
         raw: pipe,
         initiator: initiator,
         myId: myId,
@@ -449,12 +480,8 @@ class AppController extends ChangeNotifier {
           return s == null ? null : base64Decode(s);
         },
         confirm: (code, name) async {
-          if (quiet && initiator) {
-            // The other phone has forgotten this one.
-            _codeWanted = true;
-            return false;
-          }
           if (liveWith != null || !_inFront) return false;
+          asked = true;
           final request = codeRequest = CodeRequest(code, name);
           notifyListeners();
           try {
@@ -465,19 +492,31 @@ class AppController extends ChangeNotifier {
           }
         },
       );
-      if (liveWith != null && paired.peerId != liveWith) {
+      // The other phone has saved its half already, so this comes first,
+      // whether or not the connection is wanted.
+      if (taken || history.peers.containsKey(paired.peerId)) {
+        history.peers[paired.peerId] = KnownPeer(
+          paired.peerId,
+          paired.peerName,
+          base64Encode(paired.secret),
+        );
+        history.changed();
+      }
+      if (attempt != _attempt ||
+          (liveWith != null && paired.peerId != liveWith)) {
         await paired.channel.close();
         return false;
       }
+      attempt = ++_attempt;
+      taken = true;
+      link = LinkState.connecting;
       await _session?.close();
       _session = null;
+      if (attempt != _attempt) {
+        await paired.channel.close();
+        return false;
+      }
       link = LinkState.connecting;
-      history.peers[paired.peerId] = KnownPeer(
-        paired.peerId,
-        paired.peerName,
-        base64Encode(paired.secret),
-      );
-      history.changed();
       peerId = paired.peerId;
       notifyListeners();
       final c = await openLink(
@@ -493,9 +532,10 @@ class AppController extends ChangeNotifier {
       _attach(c, initiator);
       return true;
     } on Object catch (e) {
-      if (codeRequest != null) codeRequest = null;
-      if (attempt == _attempt && _session == null) {
-        _failed(quiet ? null : errorText(e));
+      if (quiet && e is CodeNeeded) _codeWanted = true;
+      if (taken && attempt == _attempt && _session == null) {
+        // Somebody else's call that led to nothing is not worth a word.
+        _failed(quiet || (!initiator && !asked) ? null : errorText(e));
       }
       return false;
     }
@@ -629,6 +669,7 @@ class AppController extends ChangeNotifier {
         final item = history[id];
         // Only what they sent is theirs to delete.
         if (item == null || item.mine || item.peer != peer) return;
+        unawaited(_dropPart(item));
         _hide(item);
         unawaited(
           bridge.call<void>('removeNotification', {'peer': peer, 'id': id}),
@@ -790,12 +831,14 @@ class AppController extends ChangeNotifier {
     // Joining Wi-Fi may still be under way and cannot be interrupted.
     await bridge.leave().timeout(const Duration(seconds: 3)).catchError((_) {});
     if (over()) return;
+    // Screens may want to find other phones meanwhile.
+    unawaited(refresh());
     final began = now();
+    bool steady() => _inFront || now().difference(began) < _steadySearch;
     var visible = false;
     while (now().difference(began) < _longSearch) {
-      final steady = now().difference(began) < _steadySearch;
       if (_startedLink) {
-        await _seek(id, Duration(seconds: steady ? 8 : 10), over);
+        await _seek(id, Duration(seconds: steady() ? 8 : 10), over);
       } else if (!visible) {
         try {
           await bridge.call<void>('startVisible', {'id': myId, 'name': myName});
@@ -805,8 +848,10 @@ class AppController extends ChangeNotifier {
         }
       }
       if (over()) return;
-      await Future<void>.delayed(Duration(seconds: steady ? 2 : 50));
-      if (over()) return;
+      for (var rest = 0; rest < (steady() ? 2 : 50); rest += 2) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (over()) return;
+      }
     }
     final name = peerName(id);
     _toIdle('$name is out of reach. Unfinished files continue next time.');
@@ -823,15 +868,21 @@ class AppController extends ChangeNotifier {
   Future<void> _seek(String id, Duration time, bool Function() over) async {
     // The other phone may be connecting to this one right now.
     if (link != LinkState.reconnecting) return;
-    nearby.clear();
+    // Its address changes, so an old sighting is of no use.
+    nearby.remove(id.substring(0, min(8, id.length)));
+    _seeking = true;
     try {
       await bridge.call<void>('startScan');
       for (var n = 0; n < time.inSeconds * 2 && !over(); n++) {
         await Future<void>.delayed(const Duration(milliseconds: 500));
         if (nearbyById(id) != null) break;
       }
-      await bridge.call<void>('stopScan');
-    } on Object catch (_) {}
+      _seeking = false;
+      if (!_mustScan) await bridge.call<void>('stopScan');
+    } on Object catch (_) {
+    } finally {
+      _seeking = false;
+    }
     final phone = nearbyById(id);
     if (over() || phone == null || link != LinkState.reconnecting) return;
     _codeWanted = false;
@@ -848,13 +899,24 @@ class AppController extends ChangeNotifier {
     _session = null;
     await session?.leave();
     for (final i in history.items) {
+      i.sent = false;
       if (i.state == ItemState.active) i.state = ItemState.waiting;
       i.speed = 0;
     }
     _toIdle(null);
   }
 
+  /// A longer text would not fit into one message.
+  static const _longestText = 20000;
+
   void sendText(String peer, String text, {ChatItem? replyTo}) {
+    if (text.length > _longestText) {
+      var end = _longestText;
+      // Emoji take two places and must stay whole.
+      if (text.codeUnitAt(end - 1) & 0xFC00 == 0xD800) end--;
+      sendText(peer, text.substring(0, end), replyTo: replyTo);
+      return sendText(peer, text.substring(end));
+    }
     final item = ChatItem(
       id: newId(),
       peer: peer,
@@ -925,9 +987,16 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Removes what has arrived of a file that nobody waits for any more.
+  Future<void> _dropPart(ChatItem item) async {
+    if (item.mine || !item.isFile || item.state == ItemState.done) return;
+    if (isValidTransferId(item.id)) await _store.discard(item.id);
+  }
+
   void _hide(ChatItem item) {
     item
       ..deleted = true
+      ..deletedAt = now()
       ..read = true
       ..text = ''
       ..quote = null
@@ -939,7 +1008,7 @@ class AppController extends ChangeNotifier {
 
   /// Saved files stay where they are.
   Future<void> deleteForMe(ChatItem item) async {
-    if (item.isFile && item.isOpen) await cancel(item);
+    await (item.isFile && item.isOpen ? cancel(item) : _dropPart(item));
     _hide(item);
   }
 
@@ -965,9 +1034,8 @@ class AppController extends ChangeNotifier {
     item.state = ItemState.cancelled;
     if (item.peer == peerId && _session != null) {
       await _session!.cancel(item.id);
-    } else if (!item.mine) {
-      await _store.discard(item.id);
     }
+    await _dropPart(item);
     history.changed();
     notifyListeners();
   }

@@ -56,6 +56,24 @@ void main() {
       await run(secretA: s, secretB: s, codes: codes);
       expect(codes, isEmpty);
     });
+    test('a link lost at the very end leaves both with one secret', () async {
+      final s = randomBytes(32);
+      final (x, y) = PipeDuplex.pair();
+      Future<Paired> side(Duplex d, bool init) => pair(
+        raw: d,
+        initiator: init,
+        myId: init ? 'A' : 'B',
+        myName: 'x',
+        knownSecret: (_) async => s,
+        confirm: (_, _) async => false,
+        timeout: const Duration(milliseconds: 300),
+      );
+      // The third message of A, its confirmation, never arrives.
+      final a = side(_Losing(x, 2), true);
+      final b = expectLater(side(y, false), throwsA(anything));
+      expect((await a).secret, s);
+      await b;
+    });
     test('a phone pretending to be known is refused', () async {
       await expectLater(
         run(secretA: randomBytes(32), secretB: randomBytes(32)),
@@ -300,4 +318,20 @@ void main() {
       expect(joiner.left, isFalse);
     });
   });
+}
+
+/// Loses everything after the first [keep] messages.
+class _Losing implements Duplex {
+  _Losing(this._inner, this.keep);
+  final Duplex _inner;
+  int keep;
+  @override
+  Stream<List<int>> get input => _inner.input;
+  @override
+  Future<void> send(Uint8List bytes) async {
+    if (keep-- > 0) await _inner.send(bytes);
+  }
+
+  @override
+  Future<void> close() => _inner.close();
 }

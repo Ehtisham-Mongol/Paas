@@ -161,7 +161,9 @@ class ChatItemView extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: InkWell(
-                onTap: () => actions.jump?.call(item.replyTo!),
+                onTap: item.replyTo == null
+                    ? null
+                    : () => actions.jump?.call(item.replyTo!),
                 child: Quote(
                   from: quoteFrom,
                   text: q,

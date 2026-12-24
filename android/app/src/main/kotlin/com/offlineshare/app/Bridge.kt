@@ -1,6 +1,7 @@
 package com.offlineshare.app
 
 import android.app.Activity
+import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -49,8 +50,22 @@ class Bridge(private val context: Context, messenger: BinaryMessenger) {
         override fun onReceive(c: Context, i: Intent) = emit(mapOf("e" to "wifi", "on" to wifi.isOn))
     }
 
+    /** Android ends searching and visibility with Bluetooth, so both start afresh. */
+    private val bluetoothSwitch = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val state = i.getIntExtra(BluetoothAdapter.EXTRA_STATE, 0)
+            if (state != BluetoothAdapter.STATE_ON && state != BluetoothAdapter.STATE_OFF) return
+            pool.execute {
+                bluetooth.stopScan()
+                bluetooth.stopVisible()
+                emit(mapOf("e" to "bluetooth", "on" to (state == BluetoothAdapter.STATE_ON)))
+            }
+        }
+    }
+
     init {
         context.registerReceiver(wifiSwitch, IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION))
+        context.registerReceiver(bluetoothSwitch, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
         methods.setMethodCallHandler { call, result -> handle(call, result) }
         events.setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(args: Any?, s: EventChannel.EventSink) {
@@ -298,6 +313,7 @@ class Bridge(private val context: Context, messenger: BinaryMessenger) {
 
     fun dispose() {
         runCatching { context.unregisterReceiver(wifiSwitch) }
+        runCatching { context.unregisterReceiver(bluetoothSwitch) }
         methods.setMethodCallHandler(null)
         events.setStreamHandler(null)
         TransferService.set(context, null)
