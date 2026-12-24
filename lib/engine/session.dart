@@ -6,12 +6,13 @@ import 'dart:typed_data';
 import 'duplex.dart';
 import 'file_store.dart';
 import 'frame.dart';
+import 'running_hash.dart';
 
 /// Something that can be read from any position, such as a picked document.
 abstract class ByteSource {
   int get length;
   Future<Uint8List> read(int offset, int count);
-  Future<String> sha256();
+  RunningHash startHash();
   Future<void> close();
 }
 
@@ -40,7 +41,7 @@ class FileSource implements ByteSource {
   });
 
   @override
-  Future<String> sha256() => dartHashFile(file);
+  RunningHash startHash() => DartRunningHash(file.path);
   @override
   Future<void> close() {
     _closed = true;
@@ -103,8 +104,19 @@ class _Outgoing {
   _Outgoing(this.id, this.source);
   final String id;
   final ByteSource source;
+  RunningHash? hash;
+
+  /// Read ahead, in order, waiting to be sent.
+  final pieces = Queue<(int, Future<Uint8List>)>();
+
+  /// Where the next piece is read from.
   int offset = 0;
   bool accepted = false, paused = false, ended = false;
+
+  Future<void> close() async {
+    await hash?.cancel();
+    await source.close();
+  }
 }
 
 class _Incoming {
@@ -126,6 +138,7 @@ class PeerSession {
     required this.freeSpace,
     required this.isComplete,
     this.chunkSize = 256 * 1024,
+    this.inFlight = 4,
     this.pingEvery = const Duration(seconds: 5),
     Stream<Frame>? frames,
   }) {
@@ -145,6 +158,9 @@ class PeerSession {
   final Future<int> Function() freeSpace;
   final bool Function(String id) isComplete;
   final int chunkSize;
+
+  /// How many pieces of a file may be read, encrypted or sent at once.
+  final int inFlight;
   final Duration pingEvery;
 
   final _events = StreamController<SessionEvent>();
@@ -155,6 +171,7 @@ class PeerSession {
   final _pausedByMe = <String>{};
   late final Timer _ping;
   var _wake = Completer<void>();
+  int _sending = 0;
   var _lastHeard = DateTime.now();
 
   /// Kept back from a full disk so the phone stays usable.
@@ -220,12 +237,12 @@ class PeerSession {
     _wakeUp();
     await duplex.close();
     for (final o in _out.values) {
-      await o.source.close();
+      await o.close();
     }
   }
 
   Future<void> _drop(String id) async {
-    await _out.remove(id)?.source.close();
+    await _out.remove(id)?.close();
     if (_in.remove(id) != null) await store.discard(id);
     _pausedByMe.remove(id);
   }
@@ -253,54 +270,72 @@ class PeerSession {
         final next = _out.values
             .where((o) => o.accepted && !o.paused && !o.ended)
             .firstOrNull;
-        if (next == null) {
+        if (next != null) _readAhead(next);
+        if (next == null || next.pieces.isEmpty && !_isRead(next)) {
           _wake = Completer();
-          if (_urgent.isEmpty) await _wake.future;
+          await _wake.future;
           continue;
         }
-        await _sendChunk(next);
+        await _sendNext(next);
       }
     } catch (_) {
       await close();
     }
   }
 
-  Future<void> _sendChunk(_Outgoing o) async {
-    final left = o.source.length - o.offset;
-    try {
-      if (left <= 0) {
-        o.ended = true;
-        // Hashing a huge file takes a while; let other frames go meanwhile.
-        unawaited(
-          o.source.sha256().then(
-            (h) => _post({'t': 'end', 'id': o.id, 'sha256': h}),
-            onError: (_) => _sourceLost(o),
-          ),
-        );
-        return;
-      }
-      final data = await o.source.read(
-        o.offset,
-        left < chunkSize ? left : chunkSize,
-      );
-      if (data.isEmpty) return _sourceLost(o);
-      if (!_out.containsKey(o.id)) return;
-      final at = o.offset;
-      o.offset += data.length;
-      await duplex.send(
-        encodeFrame(Frame({'t': 'data', 'id': o.id, 'at': at}, data)),
-      );
-      _emit(FileProgress(o.id, o.offset));
-    } on SocketException {
-      rethrow;
-    } catch (_) {
-      if (isClosed) rethrow;
-      _sourceLost(o);
+  bool _isRead(_Outgoing o) => o.offset >= o.source.length;
+
+  void _readAhead(_Outgoing o) {
+    while (!_isRead(o) && o.pieces.length + _sending < inFlight) {
+      final left = o.source.length - o.offset;
+      final count = left < chunkSize ? left : chunkSize;
+      o.pieces.add((o.offset, o.source.read(o.offset, count)..ignore()));
+      o.offset += count;
     }
+  }
+
+  Future<void> _sendNext(_Outgoing o) async {
+    if (o.pieces.isEmpty) {
+      o.ended = true;
+      // The hash may still be running; let other frames go meanwhile.
+      unawaited(
+        o.hash!
+            .finish(o.source.length)
+            .then(
+              (h) => _post({'t': 'end', 'id': o.id, 'sha256': h}),
+              onError: (_) => _sourceLost(o),
+            ),
+      );
+      return;
+    }
+    final (at, reading) = o.pieces.removeFirst();
+    final left = o.source.length - at;
+    final Uint8List data;
+    try {
+      data = await reading;
+      if (data.length != (left < chunkSize ? left : chunkSize)) {
+        throw const FileSystemException('The file is shorter');
+      }
+    } catch (_) {
+      return _sourceLost(o);
+    }
+    if (!_out.containsKey(o.id)) return;
+    _sending++;
+    // Not awaited, so the next piece is read and encrypted meanwhile.
+    unawaited(
+      duplex
+          .send(encodeFrame(Frame({'t': 'data', 'id': o.id, 'at': at}, data)))
+          .then((_) {
+            _sending--;
+            _wakeUp();
+            if (_out[o.id] == o) _emit(FileProgress(o.id, at + data.length));
+          }, onError: (_) => close()),
+    );
   }
 
   void _sourceLost(_Outgoing o) {
     if (isClosed || _out.remove(o.id) == null) return;
+    unawaited(o.close());
     _post({'t': 'cancel', 'id': o.id});
     _emit(FileFailed(o.id, 'This file can no longer be read'));
   }
@@ -353,6 +388,7 @@ class PeerSession {
           throw const FormatException('Bad offset');
         }
         o
+          ..hash = (o.source.startHash()..available(o.source.length))
           ..offset = at
           ..accepted = true;
         _emit(FileProgress(id, at));
@@ -370,7 +406,11 @@ class PeerSession {
         } on FileSystemException {
           _in.remove(id);
           await store.release(id);
-          _post({'t': 'failed', 'id': id, 'reason': 'The receiving phone ran out of space'});
+          _post({
+            't': 'failed',
+            'id': id,
+            'reason': 'The receiving phone ran out of space',
+          });
           _emit(FileFailed(id, 'The receiving phone ran out of space'));
           return;
         }
@@ -395,12 +435,12 @@ class PeerSession {
       case 'done':
         final o = _out.remove(id);
         if (o == null) return;
-        await o.source.close();
+        await o.close();
         _emit(FileDone(id));
       case 'failed':
         final o = _out.remove(id);
         if (o == null) return;
-        await o.source.close();
+        await o.close();
         _emit(FileFailed(id, h['reason'] as String));
       case 'pause':
         final paused = h['paused'] == true;

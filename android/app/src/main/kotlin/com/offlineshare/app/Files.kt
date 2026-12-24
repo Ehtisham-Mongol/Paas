@@ -17,7 +17,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
-import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -40,7 +39,7 @@ class Files(private val context: Context) {
 
     fun freeSpace(): Long = StatFs(inbox().path).availableBytes
 
-    private fun descriptor(source: String): ParcelFileDescriptor {
+    fun descriptor(source: String): ParcelFileDescriptor {
         if (source.startsWith("/")) {
             return ParcelFileDescriptor.open(File(source), ParcelFileDescriptor.MODE_READ_ONLY)
         }
@@ -90,19 +89,6 @@ class Files(private val context: Context) {
     }
 
     fun closeAll() = open.keys.toList().forEach(::closeSource)
-
-    fun hash(source: String): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        ParcelFileDescriptor.AutoCloseInputStream(descriptor(source)).use { input ->
-            val buffer = ByteArray(1 shl 20)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                digest.update(buffer, 0, n)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
 
     private fun mimeOf(path: String) =
         MimeTypeMap.getSingleton().getMimeTypeFromExtension(File(path).extension.lowercase())

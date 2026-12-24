@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:offline_share/app_controller.dart';
@@ -96,7 +96,9 @@ void main() {
     expect(find.textContaining('250 MB / 1000 MB'), findsOne);
     expect(find.textContaining('50 MB/s, 15 sec left'), findsOne);
     expect(
-      t.widget<FractionallySizedBox>(find.byType(FractionallySizedBox)).widthFactor,
+      t
+          .widget<FractionallySizedBox>(find.byType(FractionallySizedBox))
+          .widthFactor,
       .25,
     );
     await t.tap(find.byTooltip('Pause'));
@@ -223,7 +225,9 @@ void main() {
     addTearDown(t.view.reset);
     final app = controller();
     app.history
-      ..add(file(ItemState.failed, mine: false)..error = 'Phone mein jagah khatam')
+      ..add(
+        file(ItemState.failed, mine: false)..error = 'Phone mein jagah khatam',
+      )
       ..add(file(ItemState.active, bytes: 9 << 20)..speed = 9e6);
     await t.pumpWidget(
       MediaQuery(
@@ -231,9 +235,7 @@ void main() {
           size: Size(320, 560),
           textScaler: TextScaler.linear(1.6),
         ),
-        child: MaterialApp(
-          home: ChatScreen(app, 'p'),
-        ),
+        child: MaterialApp(home: ChatScreen(app, 'p')),
       ),
     );
     expect(t.takeException(), isNull);

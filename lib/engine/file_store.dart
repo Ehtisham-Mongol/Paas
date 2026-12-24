@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
-typedef HashFile = Future<String> Function(File file);
+import 'running_hash.dart';
 
 Future<String> dartHashFile(File file) async =>
     (await sha256.bind(file.openRead()).first).toString();
@@ -34,10 +34,11 @@ String safeName(String name) {
 
 /// Receives files as `<id>.part` and gives them their real name once verified.
 class FileStore {
-  FileStore(this.dir, {this.hashFile = dartHashFile});
+  FileStore(this.dir, {this.startHash = DartRunningHash.new});
   final Directory dir;
-  final HashFile hashFile;
+  final StartHash startHash;
   final _open = <String, RandomAccessFile>{};
+  final _hashes = <String, RunningHash>{};
   final _last = <String, Future<void>>{};
 
   /// One at a time per file: it cannot be closed while it is being written.
@@ -72,19 +73,23 @@ class FileStore {
           await dir.create(recursive: true);
           file = await _part(id).open(mode: FileMode.append);
           _open[id] = file;
+          _hashes[id] = startHash(_part(id).path);
         }
         final at = await file.position();
-        if (at != offset)
+        if (at != offset) {
           throw FormatException('Expected offset $at, got $offset');
+        }
         await file.writeFrom(bytes);
+        _hashes[id]?.available(at + bytes.length);
       });
 
   Future<File> finish(String id, String name, String expectedSha256) =>
       _inTurn(id, () async {
-        await _close(id);
+        await _open.remove(id)?.close();
         final part = _part(id);
         if (!await part.exists()) await part.create(recursive: true);
-        if (await hashFile(part) != expectedSha256) {
+        final hash = _hashes.remove(id) ?? startHash(part.path);
+        if (await hash.finish(await part.length()) != expectedSha256) {
           await part.delete();
           throw CorruptFileException();
         }
@@ -101,7 +106,10 @@ class FileStore {
     return path;
   }
 
-  Future<void> _close(String id) async => _open.remove(id)?.close();
+  Future<void> _close(String id) async {
+    await _hashes.remove(id)?.cancel();
+    await _open.remove(id)?.close();
+  }
 
   Future<void> release(String id) => _inTurn(id, () => _close(id));
 

@@ -4,7 +4,17 @@ import 'dart:typed_data';
 import 'package:offline_share/engine/aead.dart';
 import 'package:offline_share/engine/duplex.dart';
 import 'package:offline_share/engine/file_store.dart';
+import 'package:offline_share/engine/running_hash.dart';
 import 'package:offline_share/engine/session.dart';
+
+class NoHash implements RunningHash {
+  @override
+  void available(int bytes) {}
+  @override
+  Future<String> finish(int size) async => 'x';
+  @override
+  Future<void> cancel() async {}
+}
 
 class Mem implements ByteSource {
   final block = Uint8List(1 << 20);
@@ -13,7 +23,7 @@ class Mem implements ByteSource {
   @override
   Future<Uint8List> read(int o, int c) async => Uint8List.sublistView(block, 0, c);
   @override
-  Future<String> sha256() async => 'x';
+  RunningHash startHash() => NoHash();
   @override
   Future<void> close() async {}
 }
@@ -44,7 +54,7 @@ Future<void> main() async {
           ? SecureDuplex(FrameChannel(SocketDuplex(s)), key, key, CopyAead())
           : SocketDuplex(s);
       PeerSession mk(Socket s, String d) => PeerSession(pipe(s),
-          store: FileStore(Directory('${dir.path}/$d$sealed$chunk'), hashFile: (_) async => 'x'),
+          store: FileStore(Directory('${dir.path}/$d$sealed$chunk'), startHash: (_) => NoHash()),
           freeSpace: () async => 1 << 50, isComplete: (_) => false, chunkSize: chunk);
       final x = mk(a, 'a'), y = mk(b, 'b');
       x.events.listen((_) {});

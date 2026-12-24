@@ -62,8 +62,8 @@ Future<Connected> upgradeToWifi(
       Connected(ch.duplex, ch.rest(), slow: why);
 
   if (!initiator) {
-    final caps =
-        (await ch.next('caps').timeout(const Duration(seconds: 15))).header;
+    final caps = (await ch.next('caps').timeout(const Duration(seconds: 15)))
+        .header;
     Future<Connected> refuse(SlowReason why) async {
       final off = why == SlowReason.wifiOffHere;
       await ch.send(Frame({'t': 'wifi', 'ssid': null, 'off': off}));
@@ -169,7 +169,9 @@ Future<Connected> upgradeToWifi(
     );
     await wifi.join(creds).timeout(joinTimeout);
     final duplex = opened = SecureDuplex(
-      FrameChannel(SocketDuplex(await _dial(creds.hostAddress, h['port'] as int))),
+      FrameChannel(
+        SocketDuplex(await _dial(creds.hostAddress, h['port'] as int)),
+      ),
       base64Decode(h['joinKey'] as String),
       base64Decode(h['hostKey'] as String),
       aead,

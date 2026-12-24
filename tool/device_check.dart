@@ -69,7 +69,7 @@ Future<void> main() async {
   final a = await Socket.connect('127.0.0.1', server.port), b = await incoming;
   PeerSession side(Socket s, String d) => PeerSession(
     SecureDuplex(FrameChannel(SocketDuplex(s)), key, key, bridge),
-    store: FileStore(Directory('${dir.path}/$d'), hashFile: (f) => bridge.hash(f.path)),
+    store: FileStore(Directory('${dir.path}/$d'), startHash: bridge.startHash),
     freeSpace: () async => 1 << 50,
     isComplete: (_) => false,
     chunkSize: 512 * 1024,
@@ -112,7 +112,7 @@ Future<void> main() async {
     final z = PeerSession(
       c.duplex,
       frames: c.frames,
-      store: FileStore(Directory('${dir.path}/z'), hashFile: (f) => bridge.hash(f.path)),
+      store: FileStore(Directory('${dir.path}/z'), startHash: bridge.startHash),
       freeSpace: () async => 1 << 50,
       isComplete: (_) => false,
       chunkSize: 512 * 1024,

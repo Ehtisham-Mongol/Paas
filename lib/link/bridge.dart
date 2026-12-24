@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../engine/aead.dart';
 import '../engine/connector.dart';
 import '../engine/duplex.dart';
+import '../engine/running_hash.dart';
 import '../engine/session.dart';
 
 /// A message fit for showing to the user, whatever went wrong.
@@ -60,8 +61,7 @@ class Bridge implements WifiLink, Aead {
     return _NativeSource(this, source, m['handle']! as int, m['size']! as int);
   }
 
-  Future<String> hash(String source) async =>
-      (await call<String>('hash', {'source': source}))!;
+  RunningHash startHash(String source) => _NativeHash(this, source);
 
   @override
   Future<Uint8List> seal(Uint8List key, Uint8List nonce, Uint8List data) =>
@@ -142,6 +142,30 @@ class BluetoothPipe implements Duplex {
   }
 }
 
+/// Hashes on the phone's own SHA instructions, on a thread of its own.
+class _NativeHash implements RunningHash {
+  _NativeHash(this._bridge, String source)
+    : _handle = _bridge.call<int>('hashStart', {'source': source}) {
+    _handle.ignore();
+  }
+  final Bridge _bridge;
+  final Future<int?> _handle;
+
+  Future<T?> _call<T>(String method, [int bytes = 0]) async =>
+      _bridge.call<T>(method, {'handle': await _handle, 'bytes': bytes});
+
+  @override
+  void available(int bytes) => _call<void>('hashAvailable', bytes).ignore();
+
+  @override
+  Future<String> finish(int size) async =>
+      (await _call<String>('hashFinish', size))!;
+
+  @override
+  Future<void> cancel() =>
+      _call<void>('hashCancel').then((_) {}, onError: (_) {});
+}
+
 class _NativeSource implements ByteSource {
   _NativeSource(this._bridge, this._source, this._handle, this.length);
   final Bridge _bridge;
@@ -159,7 +183,7 @@ class _NativeSource implements ByteSource {
       }))!;
 
   @override
-  Future<String> sha256() => _bridge.hash(_source);
+  RunningHash startHash() => _bridge.startHash(_source);
 
   @override
   Future<void> close() => _bridge.call('sourceClose', {'handle': _handle});

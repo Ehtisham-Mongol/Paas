@@ -29,6 +29,7 @@ class Bridge(private val activity: Activity, messenger: BinaryMessenger) {
     private val bluetooth = BluetoothLink(activity, ::emit)
     private val wifi = WifiDirectLink(activity)
     private val files = Files(activity)
+    private val hashes = RunningHashes(files::descriptor)
     private val voice = VoiceRecorder(activity)
 
     private var pickResult: MethodChannel.Result? = null
@@ -119,7 +120,13 @@ class Bridge(private val activity: Activity, messenger: BinaryMessenger) {
             "publish" -> background(result) { files.publish(str("path")) }
             "openFile" -> background(result) { files.open(str("source")) }
             "thumbnail" -> background(result) { files.thumbnail(str("source")) }
-            "hash" -> background(result) { files.hash(str("source")) }
+            "hashStart" -> result.success(hashes.start(str("source")))
+            "hashAvailable" -> {
+                hashes.available(int("handle"), long("bytes"))
+                result.success(null)
+            }
+            "hashFinish" -> background(result) { hashes.finish(int("handle"), long("bytes")) }
+            "hashCancel" -> background(result) { hashes.cancel(int("handle")) }
             "sourceOpen" -> background(result) { files.openSource(str("source")) }
             "sourceRead" -> background(result) { files.read(int("handle"), long("offset"), int("count")) }
             "sourceClose" -> background(result) { files.closeSource(int("handle")) }
@@ -229,6 +236,7 @@ class Bridge(private val activity: Activity, messenger: BinaryMessenger) {
             wifi.leave()
             voice.stop(false)
             voice.stopPlaying()
+            hashes.cancelAll()
             files.closeAll()
         }
         pool.shutdown()

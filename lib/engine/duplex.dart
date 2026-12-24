@@ -21,10 +21,16 @@ class SocketDuplex implements Duplex {
   final Socket socket;
   @override
   Stream<List<int>> get input => socket;
+  Future<void> _last = Future.value();
+
   @override
   Future<void> send(Uint8List bytes) {
-    socket.add(bytes);
-    return socket.flush();
+    final result = _last.then((_) {
+      socket.add(bytes);
+      return socket.flush();
+    });
+    _last = result.then((_) {}, onError: (_) {});
+    return result;
   }
 
   @override
@@ -66,6 +72,62 @@ class FrameChannel {
   }
 }
 
+/// Like asyncMap, but works on up to [ahead] items at once. Results keep
+/// their order.
+Stream<T> mapAhead<S, T>(
+  Stream<S> source,
+  Future<T> Function(S) work, {
+  int ahead = 4,
+}) {
+  late final StreamController<T> out;
+  late final StreamSubscription<S> sub;
+  var busy = 0, held = false;
+  Future<void> last = Future.value();
+
+  void pace() {
+    final hold = busy >= ahead || out.isPaused;
+    if (hold == held) return;
+    held = hold;
+    hold ? sub.pause() : sub.resume();
+  }
+
+  void fail(Object e, StackTrace s) {
+    if (out.isClosed) return;
+    out.addError(e, s);
+    unawaited(out.close());
+    unawaited(sub.cancel());
+  }
+
+  out = StreamController<T>(
+    onListen: () => sub = source.listen(
+      (item) {
+        busy++;
+        final result = Future.sync(() => work(item))..ignore();
+        last = last.then((_) async {
+          try {
+            final value = await result;
+            if (!out.isClosed) out.add(value);
+          } on Object catch (e, s) {
+            fail(e, s);
+          }
+          busy--;
+          if (!out.isClosed) pace();
+        });
+        pace();
+      },
+      onError: (Object e, StackTrace s) => last = last.then((_) => fail(e, s)),
+      onDone: () => last = last.then((_) {
+        if (!out.isClosed) unawaited(out.close());
+      }),
+    ),
+    onPause: pace,
+    onResume: pace,
+    // Not waited for: a source that is itself waiting for data never ends.
+    onCancel: () => unawaited(sub.cancel()),
+  );
+  return out.stream;
+}
+
 /// AES-GCM on top of a [FrameChannel], with one key per direction and a
 /// counter nonce, so frames cannot be replayed, dropped or reordered.
 class SecureDuplex implements Duplex {
@@ -84,7 +146,7 @@ class SecureDuplex implements Duplex {
   }
 
   @override
-  late final Stream<List<int>> input = _channel.rest().asyncMap((f) {
+  late final Stream<List<int>> input = mapAhead(_channel.rest(), (f) {
     if (f.type != 'sealed' || f.body.length < 16) {
       throw const FormatException('Unencrypted data');
     }
@@ -93,10 +155,11 @@ class SecureDuplex implements Duplex {
 
   @override
   Future<void> send(Uint8List bytes) {
-    final result = _lastSend.then((_) async {
-      final body = await _aead.seal(_sendKey, _nonce(_sent++), bytes);
-      await _channel.send(Frame({'t': 'sealed'}, body));
-    });
+    // Sealing starts at once; only the writing waits for its turn.
+    final sealed = _aead.seal(_sendKey, _nonce(_sent++), bytes)..ignore();
+    final result = _lastSend.then(
+      (_) async => _channel.send(Frame({'t': 'sealed'}, await sealed)),
+    );
     _lastSend = result.then((_) {}, onError: (_) {});
     return result;
   }

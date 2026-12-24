@@ -91,7 +91,7 @@ class AppController extends ChangeNotifier {
     history.changed();
     _store = FileStore(
       Directory((await bridge.call<String>('inbox'))!),
-      hashFile: (f) => bridge.hash(f.path),
+      startHash: bridge.startHash,
     );
     bridge.events.listen(_onNative);
     _sweep = Timer.periodic(const Duration(seconds: 3), (_) {

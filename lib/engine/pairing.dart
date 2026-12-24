@@ -118,14 +118,12 @@ Future<Paired> pair({
       keyPair: keys,
       remotePublicKey: SimplePublicKey(peerKey, type: KeyPairType.x25519),
     );
-    final material = await (await Hkdf(
-      hmac: Hmac.sha256(),
-      outputLength: 96,
-    ).deriveKey(
-      secretKey: shared,
-      nonce: trusted ? known : List.filled(32, 0),
-      info: transcript,
-    )).extractBytes();
+    final material =
+        await (await Hkdf(hmac: Hmac.sha256(), outputLength: 96).deriveKey(
+          secretKey: shared,
+          nonce: trusted ? known : List.filled(32, 0),
+          info: transcript,
+        )).extractBytes();
     final a = Uint8List.fromList(material.sublist(0, 32));
     final b = Uint8List.fromList(material.sublist(32, 64));
     final secure = FrameChannel(
