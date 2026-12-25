@@ -26,7 +26,7 @@
     <uses-feature android:name="android.hardware.location" android:required="false" />
 
     <application
-        android:label="Offline Share"
+        android:label="Paas"
         android:name="${applicationName}"
         android:allowBackup="false"
         android:requestLegacyExternalStorage="true"
@@ -55,6 +55,7 @@
             android:name=".TransferService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <receiver android:name=".ReplyReceiver" android:exported="false" />
         <meta-data android:name="flutterEmbedding" android:value="2" />
     </application>
 </manifest>

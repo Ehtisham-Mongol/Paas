@@ -16,7 +16,11 @@ class DartAead implements Aead {
 
   @override
   Future<Uint8List> seal(Uint8List key, Uint8List nonce, Uint8List data) async {
-    final box = await _aes.encrypt(data, secretKey: SecretKey(key), nonce: nonce);
+    final box = await _aes.encrypt(
+      data,
+      secretKey: SecretKey(key),
+      nonce: nonce,
+    );
     return Uint8List(box.cipherText.length + 16)
       ..setAll(0, box.cipherText)
       ..setAll(box.cipherText.length, box.mac.bytes);

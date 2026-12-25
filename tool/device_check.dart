@@ -21,7 +21,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const SizedBox());
   final bridge = Bridge(), dart = DartAead();
-  final key = randomBytes(32), nonce = randomBytes(12), data = randomBytes(5000);
+  final key = randomBytes(32),
+      nonce = randomBytes(12),
+      data = randomBytes(5000);
   final sealed = Uint8List.fromList(await bridge.seal(key, nonce, data));
   final same = '${await dart.seal(key, nonce, data)}' == '$sealed';
   final back = '${await bridge.open(key, nonce, sealed)}' == '$data';
@@ -69,7 +71,7 @@ Future<void> main() async {
   final a = await Socket.connect('127.0.0.1', server.port), b = await incoming;
   PeerSession side(Socket s, String d) => PeerSession(
     SecureDuplex(FrameChannel(SocketDuplex(s)), key, key, bridge),
-    store: FileStore(Directory('${dir.path}/$d'), hashFile: (f) => bridge.hash(f.path)),
+    store: FileStore(Directory('${dir.path}/$d'), startHash: bridge.startHash),
     freeSpace: () async => 1 << 50,
     isComplete: (_) => false,
     chunkSize: 512 * 1024,
@@ -80,10 +82,13 @@ Future<void> main() async {
   x.sendFile('aaaaaaaa-1', await bridge.openSource(src.path), name: 'm');
   var moved = 0;
   await for (final e in y.events) {
-    if (e is FileProgress && e.bytes == 48 << 20) moved = sw.elapsedMilliseconds;
+    if (e is FileProgress && e.bytes == 48 << 20)
+      moved = sw.elapsedMilliseconds;
     if (e is FileDone || e is FileFailed) {
-      say('$e: 48 MB at ${48000 ~/ moved} MB/s, both ends on this device; '
-          'verified after ${sw.elapsedMilliseconds} ms');
+      say(
+        '$e: 48 MB at ${48000 ~/ moved} MB/s, both ends on this device; '
+        'verified after ${sw.elapsedMilliseconds} ms',
+      );
       break;
     }
   }
@@ -96,7 +101,9 @@ Future<void> main() async {
   final chunks = StreamIterator(hello);
   await chunks.moveNext();
   final initiator = chunks.current.first == 1;
-  say('wifi on=${await bridge.isOn()} 5GHz=${await bridge.supports5GHz()} joins=$initiator');
+  say(
+    'wifi on=${await bridge.isOn()} 5GHz=${await bridge.supports5GHz()} joins=$initiator',
+  );
   try {
     final paired = await pair(
       raw: _Relay(hello, chunks),
@@ -107,12 +114,18 @@ Future<void> main() async {
       confirm: (_, _) async => true,
     );
     final sw = Stopwatch()..start();
-    final c = await upgradeToWifi(paired, initiator: initiator, wifi: bridge, aead: bridge);
+    final c = await openLink(
+      live: false,
+      paired,
+      initiator: initiator,
+      wifi: bridge,
+      aead: bridge,
+    );
     say('fast=${c.fast} slow=${c.slow} after ${sw.elapsedMilliseconds} ms');
     final z = PeerSession(
       c.duplex,
       frames: c.frames,
-      store: FileStore(Directory('${dir.path}/z'), hashFile: (f) => bridge.hash(f.path)),
+      store: FileStore(Directory('${dir.path}/z'), startHash: bridge.startHash),
       freeSpace: () async => 1 << 50,
       isComplete: (_) => false,
       chunkSize: 512 * 1024,

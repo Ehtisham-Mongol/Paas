@@ -13,6 +13,9 @@ class PairingRejected implements Exception {
   String toString() => 'The connection was declined';
 }
 
+/// Only a code could connect these phones, and nobody was to be asked.
+class CodeNeeded implements Exception {}
+
 class Paired {
   Paired(this.channel, this.peerId, this.peerName, this.secret);
 
@@ -41,6 +44,9 @@ Future<Paired> pair({
   required Future<Uint8List?> Function(String peerId) knownSecret,
   required Future<bool> Function(String code, String peerName) confirm,
   Duration timeout = const Duration(seconds: 90),
+
+  /// Gives up before anybody is asked to compare a code.
+  bool onlyKnown = false,
 }) async {
   final ch = FrameChannel(raw);
   try {
@@ -66,6 +72,9 @@ Future<Paired> pair({
       );
       hello = keyFrame = await ch.next('hello2').timeout(step);
       known = await knownSecret(hello.header['id'] as String);
+      if (onlyKnown && (known == null || hello.header['known'] != true)) {
+        throw CodeNeeded();
+      }
       await ch.send(
         Frame({
           't': 'reveal',
@@ -118,14 +127,12 @@ Future<Paired> pair({
       keyPair: keys,
       remotePublicKey: SimplePublicKey(peerKey, type: KeyPairType.x25519),
     );
-    final material = await (await Hkdf(
-      hmac: Hmac.sha256(),
-      outputLength: 96,
-    ).deriveKey(
-      secretKey: shared,
-      nonce: trusted ? known : List.filled(32, 0),
-      info: transcript,
-    )).extractBytes();
+    final material =
+        await (await Hkdf(hmac: Hmac.sha256(), outputLength: 96).deriveKey(
+          secretKey: shared,
+          nonce: trusted ? known : List.filled(32, 0),
+          info: transcript,
+        )).extractBytes();
     final a = Uint8List.fromList(material.sublist(0, 32));
     final b = Uint8List.fromList(material.sublist(32, 64));
     final secure = FrameChannel(
@@ -133,7 +140,7 @@ Future<Paired> pair({
     );
 
     final ok = trusted || await confirm(code, peerName).timeout(timeout);
-    await secure.send(Frame({'t': 'confirmed', 'ok': ok}));
+    await secure.send(Frame({'t': 'confirmed', 'ok': ok, 'keep': trusted}));
     if (!ok) throw PairingRejected();
     final answer = await secure.next('confirmed').timeout(timeout);
     if (answer.header['ok'] != true) throw PairingRejected();
@@ -141,7 +148,12 @@ Future<Paired> pair({
       secure,
       peerId,
       peerName,
-      Uint8List.fromList(material.sublist(64, 96)),
+      // Phones that know each other keep their secret. A new one each time
+      // would part them for good when the link breaks right here. Version
+      // 1.2.0 still expects a new one.
+      trusted && answer.header['keep'] == true
+          ? known
+          : Uint8List.fromList(material.sublist(64, 96)),
     );
   } catch (_) {
     await ch.close();

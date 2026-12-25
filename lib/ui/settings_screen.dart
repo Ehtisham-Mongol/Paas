@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app_controller.dart';
+import 'logo.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen(this.app, {super.key});
@@ -57,11 +58,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (context, _) => ListView(
         padding: const EdgeInsets.all(20),
         children: [
+          ExcludeSemantics(
+            child: Text(
+              'This phone\'s name',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+          const SizedBox(height: 8),
           TextField(
             controller: _name,
             maxLength: 20,
             decoration: InputDecoration(
-              labelText: 'This phone\'s name',
+              hintText: 'This phone\'s name',
               helperText: 'Other people see this name',
               suffixIcon: IconButton(
                 tooltip: 'Save name',
@@ -87,11 +95,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text('Received files'),
-            subtitle: Text('Download / Offline Share'),
+            subtitle: Text('Download / Paas'),
           ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Stay connected when closed'),
+            subtitle: const Text(
+              'Set Paas to "Not optimized" or "Unrestricted" in the battery settings',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: widget.app.openBatterySettings,
+          ),
+          if (widget.app.history.peers.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 16, bottom: 4),
+              child: Text(
+                'Known phones',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
           for (final p in widget.app.history.peers.values)
             ListTile(
               contentPadding: EdgeInsets.zero,
+              leading: PhoneShape(p.name, height: 40),
               title: Text(p.name),
               subtitle: const Text('Connects without a code'),
               trailing: IconButton(

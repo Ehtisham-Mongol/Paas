@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app_controller.dart';
 import 'data/history.dart';
 import 'link/bridge.dart';
+import 'ui/chat_screen.dart';
 import 'ui/code_dialog.dart';
 import 'ui/home_screen.dart';
 import 'ui/send_screen.dart';
@@ -39,6 +40,7 @@ class _ShareAppState extends State<ShareApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     app.addListener(_showNotice);
+    _setInFront(WidgetsBinding.instance.lifecycleState);
   }
 
   @override
@@ -59,6 +61,18 @@ class _ShareAppState extends State<ShareApp> with WidgetsBindingObserver {
       );
       WidgetsBinding.instance.scheduleFrame();
     }
+    if (app.chatToOpen case final peer?) {
+      app.chatToOpen = null;
+      if (app.chatOpen != peer && app.history.peers.containsKey(peer)) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _navigator.currentState?.pushAndRemoveUntil(
+            MaterialPageRoute<void>(builder: (_) => ChatScreen(app, peer)),
+            (r) => r.isFirst,
+          ),
+        );
+        WidgetsBinding.instance.scheduleFrame();
+      }
+    }
     final notice = app.notice;
     if (notice == null) return;
     app.clearNotice();
@@ -67,17 +81,19 @@ class _ShareAppState extends State<ShareApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) unawaited(app.history.save());
-    if (state == AppLifecycleState.resumed && app.started) {
-      unawaited(app.refresh());
-    }
+    _setInFront(state);
   }
+
+  /// A dialog or the notification shade on top leaves the app in front.
+  void _setInFront(AppLifecycleState? state) => app.setInFront(
+    state == AppLifecycleState.resumed || state == AppLifecycleState.inactive,
+  );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: app,
     builder: (context, _) => MaterialApp(
-      title: 'Offline Share',
+      title: 'Paas',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: _messenger,
       navigatorKey: _navigator,
