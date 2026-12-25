@@ -338,11 +338,16 @@ void main() {
       await until(() => app.link == LinkState.idle);
       bridge.emit({'e': 'reply', 'peer': small, 'text': 'on my way'});
       await until(() => history.items.isNotEmpty);
-      await until(() => File('${tmp.path}/h.json').existsSync());
-      expect(
-        File('${tmp.path}/h.json').readAsStringSync(),
-        contains('on my way'),
-      );
+      await until(() {
+        try {
+          return File(
+            '${tmp.path}/h.json',
+          ).readAsStringSync().contains('on my way');
+        } on FileSystemException {
+          // Not there yet, or Windows holds it while it gets its name.
+          return false;
+        }
+      });
       await again();
       expect((await ali.wait<TextReceived>()).text, 'on my way');
     });
